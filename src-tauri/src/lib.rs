@@ -1,6 +1,7 @@
 mod backdrop;
 mod bell;
 mod clipboard;
+mod conf_reload;
 mod keybinds;
 mod prefs;
 mod profile_icons;
@@ -15,7 +16,7 @@ mod window_state;
 mod workspaces;
 
 use parking_lot::Mutex;
-use prefs::{PersistedState, load_persisted, save_prefs};
+use prefs::{PersistedState, Prefs};
 use pty::PtySession;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,6 +30,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 pub struct AppState {
     pub pty_panes: Mutex<HashMap<String, Arc<PtySession>>>,
     pub persisted: Mutex<PersistedState>,
+    config: Mutex<conf_reload::ConfigFile>,
+    config_watcher: Mutex<Option<notify::RecommendedWatcher>>,
     /// Debounce in-memory window geometry snapshots during move/resize.
     last_window_snapshot: Mutex<Option<Instant>>,
     /// Per-pane shell + cwd identity (for pref changes / respawn).
@@ -478,9 +481,9 @@ fn position_main_at_cursor_if_prefs(app: &AppHandle) {
     let Some(win) = app.get_webview_window("main") else {
         return;
     };
-    // Use disk prefs: this runs from the single-instance callback before `AppState` may exist.
-    let st = load_persisted();
-    let at_cursor = st.prefs.summon_spawn_at_cursor;
+    let at_cursor = app
+        .try_state::<AppState>()
+        .is_some_and(|state| state.persisted.lock().prefs.summon_spawn_at_cursor);
     if !at_cursor {
         return;
     }
@@ -640,15 +643,17 @@ fn recreate_main_window(app: &AppHandle) -> Result<(), String> {
 }
 
 fn spawn_show_main_window(app: AppHandle) {
-    let defer_prep = load_persisted().prefs.defer_window_show_until_prepared;
     tauri::async_runtime::spawn(async move {
         // Single-instance / early paths can call this before `AppState` is managed; bail safely.
-        if app.try_state::<AppState>().is_none() {
+        let Some(state) = app.try_state::<AppState>() else {
             return;
-        }
-        app.state::<AppState>()
-            .hide_destroy_generation
-            .fetch_add(1, Ordering::SeqCst);
+        };
+        let defer_prep = state
+            .persisted
+            .lock()
+            .prefs
+            .defer_window_show_until_prepared;
+        state.hide_destroy_generation.fetch_add(1, Ordering::SeqCst);
         // Set before `recreate_main_window` so the first navigation cannot load JS before the flag exists
         // (otherwise `webview_boot_complete` may no-op and `partty-prepare-show` is never emitted).
         if defer_prep {
@@ -1009,20 +1014,24 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<profiles::ProfileDto>
 }
 
 #[tauri::command]
-fn set_prefs(
-    app: AppHandle,
-    state: State<'_, AppState>,
-    prefs: prefs::Prefs,
-) -> Result<(), String> {
-    // Dev-only snapshot for the re-register diff below (release builds ignore
-    // the dev override entirely, so the clone is compiled out).
-    #[cfg(debug_assertions)]
-    let prev = state.persisted.lock().prefs.clone();
-    {
-        let mut p = state.persisted.lock();
-        p.prefs = prefs.clone();
-    }
-    save_prefs(&prefs);
+fn set_prefs(app: AppHandle, state: State<'_, AppState>, prefs: Prefs) -> Result<(), String> {
+    let source = prefs::save_prefs(&prefs)?;
+    state.config.lock().record_save(source);
+    apply_prefs(&app, &state, prefs, false);
+    Ok(())
+}
+
+fn apply_prefs(app: &AppHandle, state: &AppState, prefs: Prefs, from_file: bool) {
+    let prev = {
+        let mut active = state.persisted.lock();
+        if from_file {
+            if active.prefs == prefs {
+                return;
+            }
+            active.config_revision += 1;
+        }
+        std::mem::replace(&mut active.prefs, prefs.clone())
+    };
     // Dev-only: re-register the window toggle global shortcut when the dev
     // override changed (release builds ignore the override entirely).
     #[cfg(debug_assertions)]
@@ -1044,10 +1053,32 @@ fn set_prefs(
         }
     }
     if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_skip_taskbar(prefs.hidden_from_taskbar);
+        if prev.hidden_from_taskbar != prefs.hidden_from_taskbar {
+            let _ = w.set_skip_taskbar(prefs.hidden_from_taskbar);
+        }
+        if prev.always_on_top != prefs.always_on_top {
+            let _ = w.set_always_on_top(prefs.always_on_top);
+        }
     }
-    refresh_window_effects(&app);
-    Ok(())
+    refresh_window_effects(app);
+    if from_file {
+        let _ = app.emit("config-reloaded", ());
+    }
+}
+
+fn reload_config(app: &AppHandle, path: &std::path::Path) {
+    let state = app.state::<AppState>();
+    let prefs = read_config(&mut state.config.lock(), path);
+    if let Some(prefs) = prefs {
+        apply_prefs(app, &state, prefs, true);
+    }
+}
+
+fn read_config(config: &mut conf_reload::ConfigFile, path: &std::path::Path) -> Option<Prefs> {
+    config.reload(path).unwrap_or_else(|error| {
+        eprintln!("ParTTY config ({}): {error}", path.display());
+        None
+    })
 }
 
 #[tauri::command]
@@ -1070,7 +1101,16 @@ fn raise_timer_resolution() {
 
 pub fn run() {
     raise_timer_resolution();
-    let mut loaded = load_persisted();
+    let config_path = prefs::config_toml_path();
+    let mut config = conf_reload::ConfigFile::default();
+    let mut loaded = PersistedState {
+        window: prefs::load_window_state(),
+        prefs: config_path
+            .as_deref()
+            .and_then(|path| read_config(&mut config, path))
+            .unwrap_or_default(),
+        config_revision: 0,
+    };
     window_state::sanitize_window_state(&mut loaded.window);
 
     let toggle_binding = keybinds::window_toggle_binding(&loaded.prefs);
@@ -1082,7 +1122,14 @@ pub fn run() {
         // first instance can be left in a bad state depending on platform).
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // `AppState` is not available until after `.manage()`; this callback can run earlier.
-            let defer_prep = load_persisted().prefs.defer_window_show_until_prepared;
+            let Some(state) = app.try_state::<AppState>() else {
+                return;
+            };
+            let defer_prep = state
+                .persisted
+                .lock()
+                .prefs
+                .defer_window_show_until_prepared;
             if let Some(w) = app.get_webview_window("main") {
                 wbmem::showing(&w);
                 if defer_prep {
@@ -1110,6 +1157,8 @@ pub fn run() {
         .manage(AppState {
             pty_panes: Mutex::new(HashMap::new()),
             persisted: Mutex::new(loaded.clone()),
+            config: Mutex::new(config),
+            config_watcher: Mutex::new(None),
             last_window_snapshot: Mutex::new(None),
             pty_spawn_identity: Mutex::new(HashMap::new()),
             focused_session_id: Mutex::new(None),
@@ -1179,11 +1228,31 @@ pub fn run() {
             if let Err(e) = app.global_shortcut().register(toggle_sc) {
                 eprintln!("[partty] global shortcut register failed for \"{toggle_binding}\": {e}");
             }
+            if let Some(path) = config_path {
+                let reload_app = handle.clone();
+                let reload_path = path.clone();
+                match conf_reload::watch(path.clone(), move || {
+                    let app = reload_app.clone();
+                    let path = reload_path.clone();
+                    // Serialize apply with Settings writes on the main thread.
+                    let _ = reload_app.run_on_main_thread(move || reload_config(&app, &path));
+                }) {
+                    Ok(watcher) => {
+                        *app.state::<AppState>().config_watcher.lock() = Some(watcher);
+                        // Catch any save between the startup read and watcher registration.
+                        reload_config(&handle, &path);
+                    }
+                    Err(error) => eprintln!("ParTTY config watcher: {error}"),
+                }
+            }
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            if matches!(event, RunEvent::Exit) {
+                app.state::<AppState>().config_watcher.lock().take();
+            }
             if matches!(event, RunEvent::Resumed) {
                 refresh_window_effects(app);
             }

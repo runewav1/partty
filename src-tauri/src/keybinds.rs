@@ -362,7 +362,13 @@ pub fn set_keybind(app: AppHandle, action: String, binding: String) -> Result<()
     if action == "window_toggle" && !binding.is_empty() {
         // Register the effective binding so a dev-only override (when set)
         // stays in force even if the keybinds file changes underneath it.
-        let prefs = crate::prefs::load_persisted().prefs;
+        use tauri::Manager;
+        let prefs = app
+            .state::<crate::AppState>()
+            .persisted
+            .lock()
+            .prefs
+            .clone();
         let effective = window_toggle_binding(&prefs);
         let (mods, code) = parse_global_shortcut(&effective);
         let sc = Shortcut::new(Some(mods), code);

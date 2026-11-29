@@ -178,7 +178,7 @@ const fn default_mouse_idle_seconds() -> f64 {
 // Prefs — flat, in-memory representation (unchanged field names for IPC compat)
 // ===========================================================================
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
     pub shell: String,
@@ -926,66 +926,41 @@ fn normalize_selection_aliases(raw: &HashMap<String, String>) -> HashMap<String,
     resolve_selection_alias_pairs(&pairs)
 }
 
-fn unquote_toml_scalar(raw: &str) -> String {
-    let t = raw.trim();
-    if t.len() >= 2 {
-        let bytes = t.as_bytes();
-        if (bytes[0] == b'"' && bytes[t.len() - 1] == b'"')
-            || (bytes[0] == b'\'' && bytes[t.len() - 1] == b'\'')
-        {
-            return t[1..t.len() - 1].to_string();
-        }
-    }
-    t.to_string()
-}
-
-/// Line-scan `[profiles.selection_aliases]` so duplicate keys can be detected
-/// (serde `HashMap` cannot see them; TOML duplicate keys may also fail the whole file).
-fn parse_selection_alias_pairs_from_toml(text: &str) -> Vec<(String, String)> {
+/// Recover the existing duplicate-alias behavior only for a valid alias table
+/// with an actual duplicate on the line flagged by the TOML parser.
+fn recover_duplicate_aliases(
+    text: &str,
+    duplicate_at: usize,
+) -> Option<(String, HashMap<String, String>)> {
     let mut pairs = Vec::new();
+    let mut seen = std::collections::HashSet::new();
     let mut in_section = false;
-    for line in text.lines() {
+    let mut duplicate_in_section = false;
+    let mut offset = 0;
+    let mut stripped = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
         let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
         if trimmed.starts_with('[') {
             in_section = trimmed == "[profiles.selection_aliases]";
-            continue;
-        }
-        if !in_section {
-            continue;
-        }
-        let Some((k, v)) = trimmed.split_once('=') else {
-            continue;
-        };
-        let key = unquote_toml_scalar(k);
-        let id = unquote_toml_scalar(v);
-        if !key.is_empty() {
-            pairs.push((key, id));
-        }
-    }
-    pairs
-}
-
-fn strip_selection_aliases_section(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut skipping = false;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with('[') {
-            skipping = trimmed == "[profiles.selection_aliases]";
-            if skipping {
-                continue;
+        } else if in_section && !trimmed.is_empty() && !trimmed.starts_with('#') {
+            for (key, id) in toml::from_str::<HashMap<String, String>>(trimmed).ok()? {
+                if !seen.insert(key.clone())
+                    && (offset..offset + line.len()).contains(&duplicate_at)
+                {
+                    duplicate_in_section = true;
+                }
+                pairs.push((key, id));
             }
         }
-        if skipping {
-            continue;
+        if in_section {
+            // Preserve line numbers for errors elsewhere in the document.
+            stripped.push('\n');
+        } else {
+            stripped.push_str(line);
         }
-        out.push_str(line);
-        out.push('\n');
+        offset += line.len();
     }
-    out
+    duplicate_in_section.then(|| (stripped, resolve_selection_alias_pairs(&pairs)))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1536,6 +1511,7 @@ impl From<&Prefs> for ConfigToml {
 pub struct PersistedState {
     pub window: WindowState,
     pub prefs: Prefs,
+    pub config_revision: u64,
 }
 
 // ===========================================================================
@@ -1559,7 +1535,7 @@ pub fn state_path() -> Option<PathBuf> {
     Some(dir.join("state.json"))
 }
 
-fn config_toml_path() -> Option<PathBuf> {
+pub(crate) fn config_toml_path() -> Option<PathBuf> {
     let dir = ensure_config_dir()?;
     Some(dir.join("config.toml"))
 }
@@ -1590,45 +1566,29 @@ pub fn save_window_state(ws: &WindowState) {
     }
 }
 
-pub fn load_prefs() -> Prefs {
-    let Some(path) = config_toml_path() else {
-        return Prefs::default();
-    };
-    let Ok(s) = fs::read_to_string(&path) else {
-        return Prefs::default();
-    };
-    // Conflict-aware alias parse (duplicate keys → drop that alias only).
-    let aliases = resolve_selection_alias_pairs(&parse_selection_alias_pairs_from_toml(&s));
-    let mut config: ConfigToml = match toml::from_str(&s) {
-        Ok(c) => c,
-        Err(_) => {
-            // Duplicate alias keys can fail the whole TOML parse — retry without
-            // that section so the rest of config (and profiles) still load.
-            toml::from_str(&strip_selection_aliases_section(&s)).unwrap_or_default()
+pub(crate) fn parse_prefs(source: &str) -> Result<Prefs, toml::de::Error> {
+    match toml::from_str::<ConfigToml>(source) {
+        Ok(config) => Ok(config.into()),
+        Err(error) => {
+            if error.message().contains("duplicate")
+                && let Some(span) = error.span()
+                && let Some((stripped, aliases)) = recover_duplicate_aliases(source, span.start)
+            {
+                let mut config: ConfigToml = toml::from_str(&stripped)?;
+                config.profiles.selection_aliases = aliases;
+                return Ok(config.into());
+            }
+            Err(error)
         }
-    };
-    config.profiles.selection_aliases = aliases;
-    config.into()
+    }
 }
 
-pub fn save_prefs(prefs: &Prefs) {
-    let Some(path) = config_toml_path() else {
-        return;
-    };
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
+pub fn save_prefs(prefs: &Prefs) -> Result<String, String> {
+    let path = config_toml_path().ok_or("could not resolve config.toml")?;
     let config = ConfigToml::from(prefs);
-    if let Ok(bytes) = toml::to_string_pretty(&config) {
-        let _ = fs::write(path, bytes);
-    }
-}
-
-pub fn load_persisted() -> PersistedState {
-    PersistedState {
-        window: load_window_state(),
-        prefs: load_prefs(),
-    }
+    let source = toml::to_string_pretty(&config).map_err(|error| error.to_string())?;
+    fs::write(path, &source).map_err(|error| error.to_string())?;
+    Ok(source)
 }
 
 pub fn save_state(ws: &WindowState) {
@@ -1698,8 +1658,7 @@ b = "ok"
 
 [window]
 "#;
-        let pairs = parse_selection_alias_pairs_from_toml(text);
-        let map = resolve_selection_alias_pairs(&pairs);
+        let map = parse_prefs(text).unwrap().profile_selection_aliases;
         assert!(!map.contains_key("a"));
         assert_eq!(map.get("b").map(String::as_str), Some("ok"));
     }

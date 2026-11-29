@@ -118,9 +118,13 @@ pub fn list_themes() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub fn read_theme(name: String) -> Result<ThemeInfo, String> {
+pub fn read_theme(
+    state: tauri::State<'_, crate::AppState>,
+    name: String,
+) -> Result<ThemeInfo, String> {
     let theme = load_theme(&name)?;
-    resolve_theme_info(&name, theme, &prefs::load_prefs())
+    let base = state.persisted.lock().prefs.clone();
+    resolve_theme_info(&name, theme, &base)
 }
 
 fn resolve_theme_info(slug: &str, theme: ThemeToml, base: &Prefs) -> Result<ThemeInfo, String> {

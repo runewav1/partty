@@ -267,7 +267,10 @@ const PTY_OUTPUT_FLUSH_MS = 4;
 const PTY_OUTPUT_BACKGROUND_FLUSH_MS = 33;
 const PTY_OUTPUT_MAX_BATCH_BYTES = 128 * 1024;
 
-type PersistedPayload = { prefs: Record<string, unknown> };
+type PersistedPayload = {
+	prefs: Record<string, unknown>;
+	config_revision: number;
+};
 
 const PTY_FALLBACK_COLS = 80;
 const PTY_FALLBACK_ROWS = 24;
@@ -4787,6 +4790,132 @@ async function boot(): Promise<void> {
 		});
 	}
 
+	function applyRuntimePrefs(saved: ParttyPrefs, previous: ParttyPrefs): void {
+		syncRuntimeShedFromPrefs(saved);
+		focusFollowsRef.v = saved.focus_follows_cursor;
+		persisted.prefs = saved as unknown as Record<string, unknown>;
+		editorConfigRef.v = editorConfigFromPrefs(saved);
+		Object.assign(lp, mergeLifecyclePrefs(persisted.prefs));
+		autoCopySelectionRef.v = saved.auto_copy_selection;
+		rightClickPasteRef.v = saved.right_click_paste ?? true;
+		retainSessionStateRef.v = saved.retain_session_state ?? true;
+		splitLayoutStyleRef.v = normalizeSplitLayoutStyle(saved.split_layout_style);
+		profileBehaviorRef.v = {
+			default_profile_id: resolveDefaultProfileId(
+				saved.default_profile_id,
+				profilesList,
+			),
+			inherit_profile_on_split: saved.inherit_profile_on_split ?? true,
+			inherit_cwd_on_split: saved.inherit_cwd_on_split ?? true,
+			palette_tab_profile_picker: saved.palette_tab_profile_picker ?? true,
+			new_tab_uses_default_profile: saved.new_tab_uses_default_profile ?? true,
+			palette_profile_icons: saved.palette_profile_icons ?? true,
+			profile_selection_aliases: resolveSelectionAliases(
+				saved.profile_selection_aliases ??
+					previous.profile_selection_aliases ??
+					{},
+			),
+		};
+		profilesReady = refreshProfilesList();
+		disableTooltipsRef.v = saved.ui_disable_tooltips ?? false;
+		altClickCursorRef.v = saved.terminal_alt_click_moves_cursor ?? true;
+		cursorBlinkRef.v = saved.terminal_cursor_blink ?? true;
+		cursorInactiveStyleRef.v =
+			((saved as Partial<ParttyPrefs>).terminal_cursor_inactive_style as
+				| "outline"
+				| "block"
+				| "bar"
+				| "underline"
+				| "none"
+				| undefined) ?? "outline";
+		cursorWidthRef.v =
+			(saved as Partial<ParttyPrefs>).terminal_cursor_width ?? 1;
+		cursorTrailRef.v = cursorTrailToXtermOptions(saved as Partial<ParttyPrefs>);
+		fontSizeRef.v = (saved as Partial<ParttyPrefs>).terminal_font_size ?? 12;
+		zoomStepRef.v = normalizeZoomStep(
+			Number((saved as Partial<ParttyPrefs>).terminal_zoom_step),
+		);
+		fontWeightRef.v =
+			(saved as Partial<ParttyPrefs>).terminal_font_weight ?? "normal";
+		fontWeightBoldRef.v =
+			(saved as Partial<ParttyPrefs>).terminal_font_weight_bold ?? "bold";
+		lineHeightRef.v = (saved as Partial<ParttyPrefs>).terminal_line_height ?? 1;
+		letterSpacingRef.v =
+			(saved as Partial<ParttyPrefs>).terminal_letter_spacing ?? 0;
+		drawBoldBrightRef.v =
+			(saved as Partial<ParttyPrefs>).terminal_draw_bold_bright ?? true;
+		smoothScrollRef.v =
+			(saved as Partial<ParttyPrefs>).terminal_smooth_scroll_duration ?? 0;
+		scrollSensitivityRef.v =
+			(saved as Partial<ParttyPrefs>).terminal_scroll_sensitivity ?? 1;
+		fastScrollSensitivityRef.v =
+			(saved as Partial<ParttyPrefs>).terminal_fast_scroll_sensitivity ?? 5;
+		cursorStyleRef.v =
+			(saved.terminal_cursor_style as
+				| "block"
+				| "underline"
+				| "bar"
+				| undefined) ?? "block";
+		applyTerminalDisplayOptions();
+		backspaceDeleteSelectionRef.v =
+			saved.terminal_backspace_delete_selection ?? true;
+		const threshold = (saved as Partial<ParttyPrefs>)
+			.process_notification_threshold;
+		if (typeof threshold === "number" && Number.isFinite(threshold)) {
+			processNotificationThresholdRef.v = Math.max(0.1, threshold);
+		}
+		const showFor = (saved as Partial<ParttyPrefs>)
+			.process_notification_show_for;
+		if (typeof showFor === "number" && Number.isFinite(showFor)) {
+			processNotificationShowForRef.v = Math.max(
+				1000,
+				Math.min(30_000, showFor),
+			);
+		}
+		processNotificationShowMsRef.v =
+			(saved as Partial<ParttyPrefs>).process_notification_show_ms ?? false;
+		processNotificationTransparentRef.v =
+			(saved as Partial<ParttyPrefs>).process_notification_transparent ?? false;
+		processNotificationEnabledRef.v =
+			(saved as Partial<ParttyPrefs>).process_notification_enabled ?? false;
+		cursorFollowWindowMoveRef.v = Boolean(
+			(saved as Partial<ParttyPrefs>).cursor_follow_window_move,
+		);
+		cursorFollowPaneFocusRef.v =
+			(saved as Partial<ParttyPrefs>).cursor_follow_pane_focus ?? true;
+		mouseHiddenRef.v = Boolean((saved as Partial<ParttyPrefs>).mouse_hidden);
+		mouseHideOnIdleRef.v = Boolean(
+			(saved as Partial<ParttyPrefs>).mouse_hide_on_idle,
+		);
+		mouseIdleSecondsRef.v = Math.max(
+			0.5,
+			Math.min(300, (saved as Partial<ParttyPrefs>).mouse_idle_seconds ?? 3),
+		);
+		mouseCursorController?.sync();
+		quietPaneDeferralRef.v = Boolean(
+			(saved as Partial<ParttyPrefs>).quiet_pane_deferral,
+		);
+		applyRuntimeDisplayPrefs(saved);
+		if (saved.scrollback_lines !== previous.scrollback_lines) {
+			for (const host of tabPaneHosts.values()) {
+				host.setScrollbackLines(saved.scrollback_lines);
+			}
+		}
+		tooltips.apply(document);
+		applyPaneFocusPresentation(saved);
+		const prevUi = pickUiPrefs(previous as unknown as Record<string, unknown>);
+		const nextUi = pickUiPrefs(saved as unknown as Record<string, unknown>);
+		if (uiPrefsChanged(prevUi, nextUi)) {
+			currentUiPrefs = nextUi;
+			applyUiTheme(nextUi);
+			refreshAllTerminalThemes();
+		}
+		if (saved.use_webgl !== previous.use_webgl) {
+			paneRenderers.shed();
+			if (!document.hidden) void mountVisibleRenderers();
+		}
+	}
+
 	const settingsLazy = lazyCell<SettingsPanelApi>();
 
 	const ensureSettingsPanel = (): Promise<SettingsPanelApi | null> =>
@@ -4795,162 +4924,13 @@ async function boot(): Promise<void> {
 					const { createSettingsPanel } = await import("./app/settingsPanel");
 					return createSettingsPanel(
 						settingsPanelEl,
-						async (saved: ParttyPrefs, previous: ParttyPrefs) => {
-							syncRuntimeShedFromPrefs(saved);
-							focusFollowsRef.v = saved.focus_follows_cursor;
-							persisted.prefs = saved as unknown as Record<string, unknown>;
-							editorConfigRef.v = editorConfigFromPrefs(saved);
-							Object.assign(lp, mergeLifecyclePrefs(persisted.prefs));
-							autoCopySelectionRef.v = saved.auto_copy_selection;
-							rightClickPasteRef.v = saved.right_click_paste ?? true;
-							retainSessionStateRef.v = saved.retain_session_state ?? true;
-							splitLayoutStyleRef.v = normalizeSplitLayoutStyle(
-								saved.split_layout_style,
-							);
-							profileBehaviorRef.v = {
-								default_profile_id: resolveDefaultProfileId(
-									saved.default_profile_id,
-									profilesList,
-								),
-								inherit_profile_on_split:
-									saved.inherit_profile_on_split ?? true,
-								inherit_cwd_on_split: saved.inherit_cwd_on_split ?? true,
-								palette_tab_profile_picker:
-									saved.palette_tab_profile_picker ?? true,
-								new_tab_uses_default_profile:
-									saved.new_tab_uses_default_profile ?? true,
-								palette_profile_icons: saved.palette_profile_icons ?? true,
-								profile_selection_aliases: resolveSelectionAliases(
-									saved.profile_selection_aliases ??
-										previous.profile_selection_aliases ??
-										{},
-								),
-							};
-							profilesReady = refreshProfilesList();
-							disableTooltipsRef.v = saved.ui_disable_tooltips ?? false;
-							altClickCursorRef.v =
-								saved.terminal_alt_click_moves_cursor ?? true;
-							cursorBlinkRef.v = saved.terminal_cursor_blink ?? true;
-							cursorInactiveStyleRef.v =
-								((saved as Partial<ParttyPrefs>)
-									.terminal_cursor_inactive_style as
-									| "outline"
-									| "block"
-									| "bar"
-									| "underline"
-									| "none"
-									| undefined) ?? "outline";
-							cursorWidthRef.v =
-								(saved as Partial<ParttyPrefs>).terminal_cursor_width ?? 1;
-							cursorTrailRef.v = cursorTrailToXtermOptions(
-								saved as Partial<ParttyPrefs>,
-							);
-							fontSizeRef.v =
-								(saved as Partial<ParttyPrefs>).terminal_font_size ?? 12;
-							zoomStepRef.v = normalizeZoomStep(
-								Number((saved as Partial<ParttyPrefs>).terminal_zoom_step),
-							);
-							fontWeightRef.v =
-								(saved as Partial<ParttyPrefs>).terminal_font_weight ??
-								"normal";
-							fontWeightBoldRef.v =
-								(saved as Partial<ParttyPrefs>).terminal_font_weight_bold ??
-								"bold";
-							lineHeightRef.v =
-								(saved as Partial<ParttyPrefs>).terminal_line_height ?? 1;
-							letterSpacingRef.v =
-								(saved as Partial<ParttyPrefs>).terminal_letter_spacing ?? 0;
-							drawBoldBrightRef.v =
-								(saved as Partial<ParttyPrefs>).terminal_draw_bold_bright ??
-								true;
-							smoothScrollRef.v =
-								(saved as Partial<ParttyPrefs>)
-									.terminal_smooth_scroll_duration ?? 0;
-							scrollSensitivityRef.v =
-								(saved as Partial<ParttyPrefs>).terminal_scroll_sensitivity ??
-								1;
-							fastScrollSensitivityRef.v =
-								(saved as Partial<ParttyPrefs>)
-									.terminal_fast_scroll_sensitivity ?? 5;
-							cursorStyleRef.v =
-								(saved.terminal_cursor_style as
-									| "block"
-									| "underline"
-									| "bar"
-									| undefined) ?? "block";
-							applyTerminalDisplayOptions();
-							backspaceDeleteSelectionRef.v =
-								saved.terminal_backspace_delete_selection ?? true;
-							const threshold = (saved as Partial<ParttyPrefs>)
-								.process_notification_threshold;
-							if (typeof threshold === "number" && Number.isFinite(threshold)) {
-								processNotificationThresholdRef.v = Math.max(0.1, threshold);
-							}
-							const showFor = (saved as Partial<ParttyPrefs>)
-								.process_notification_show_for;
-							if (typeof showFor === "number" && Number.isFinite(showFor)) {
-								processNotificationShowForRef.v = Math.max(
-									1000,
-									Math.min(30_000, showFor),
-								);
-							}
-							processNotificationShowMsRef.v =
-								(saved as Partial<ParttyPrefs>).process_notification_show_ms ??
-								false;
-							processNotificationTransparentRef.v =
-								(saved as Partial<ParttyPrefs>)
-									.process_notification_transparent ?? false;
-							processNotificationEnabledRef.v =
-								(saved as Partial<ParttyPrefs>).process_notification_enabled ??
-								false;
-							cursorFollowWindowMoveRef.v = Boolean(
-								(saved as Partial<ParttyPrefs>).cursor_follow_window_move,
-							);
-							cursorFollowPaneFocusRef.v =
-								(saved as Partial<ParttyPrefs>).cursor_follow_pane_focus ??
-								true;
-							mouseHiddenRef.v = Boolean(
-								(saved as Partial<ParttyPrefs>).mouse_hidden,
-							);
-							mouseHideOnIdleRef.v = Boolean(
-								(saved as Partial<ParttyPrefs>).mouse_hide_on_idle,
-							);
-							mouseIdleSecondsRef.v = Math.max(
-								0.5,
-								Math.min(
-									300,
-									(saved as Partial<ParttyPrefs>).mouse_idle_seconds ?? 3,
-								),
-							);
-							mouseCursorController?.sync();
-							quietPaneDeferralRef.v = Boolean(
-								(saved as Partial<ParttyPrefs>).quiet_pane_deferral,
-							);
-							applyRuntimeDisplayPrefs(saved);
-							if (saved.scrollback_lines !== previous.scrollback_lines) {
-								for (const host of tabPaneHosts.values()) {
-									host.setScrollbackLines(saved.scrollback_lines);
-								}
-							}
-							tooltips.apply(document);
-							applyPaneFocusPresentation(saved);
-							const prevUi = pickUiPrefs(
-								previous as unknown as Record<string, unknown>,
-							);
-							const nextUi = pickUiPrefs(
-								saved as unknown as Record<string, unknown>,
-							);
-							if (uiPrefsChanged(prevUi, nextUi)) {
-								currentUiPrefs = nextUi;
-								applyUiTheme(nextUi);
-								refreshAllTerminalThemes();
-							}
-							const shellChanged =
-								shellPrefKey(saved.shell) !== shellPrefKey(previous.shell);
-							const cwdChanged =
+						(saved, previous) => {
+							applyRuntimePrefs(saved, previous);
+							if (
+								shellPrefKey(saved.shell) !== shellPrefKey(previous.shell) ||
 								(saved.initial_cwd ?? "").trim() !==
-								(previous.initial_cwd ?? "").trim();
-							if (shellChanged || cwdChanged) {
+									(previous.initial_cwd ?? "").trim()
+							) {
 								localStorage.setItem(DEFER_PTY_REINIT_KEY, "1");
 							}
 						},
@@ -6193,7 +6173,22 @@ async function boot(): Promise<void> {
 		}
 	}
 
+	async function refreshConfig(): Promise<void> {
+		try {
+			const fresh = await invoke<PersistedPayload>("get_persisted_state");
+			if (fresh.config_revision <= persisted.config_revision) return;
+			persisted.config_revision = fresh.config_revision;
+			applyRuntimePrefs(
+				fresh.prefs as ParttyPrefs,
+				persisted.prefs as ParttyPrefs,
+			);
+		} catch (error) {
+			console.error("Could not refresh config.toml", error);
+		}
+	}
+
 	await Promise.all([
+		listen("config-reloaded", () => void refreshConfig()),
 		listen<{
 			sessionId: string;
 			cwd: string;
@@ -6406,6 +6401,9 @@ async function boot(): Promise<void> {
 		}),
 	]);
 
+	// Catch a save between the initial snapshot and registering the listener.
+	await refreshConfig();
+
 	// Deferred tabs keep their PTYs but don't run pty_ensure until selected.
 	// Restore their progress without starting terminals or replaying output.
 	const deferredSessions = [...deferredTabInits.values()].flatMap(({ init }) =>
@@ -6468,19 +6466,6 @@ async function boot(): Promise<void> {
 
 	document.addEventListener("visibilitychange", () => {
 		if (document.visibilityState !== "visible") return;
-		// Re-read config.toml so config-only sections ([editor], ...) edited by
-		// hand while the app runs apply on the next focus — no modal needed.
-		void (async () => {
-			try {
-				const fresh = await invoke<PersistedPayload>("get_persisted_state");
-				persisted.prefs = fresh.prefs;
-				editorConfigRef.v = editorConfigFromPrefs(
-					fresh.prefs as Partial<ParttyPrefs>,
-				);
-			} catch {
-				// IPC failure or boot ordering: keep the current prefs.
-			}
-		})();
 		mouseCursorController?.sync();
 		// prepare-show already reflowed; a second pass here (from commit_show)
 		// causes a post-reveal layout bounce.
