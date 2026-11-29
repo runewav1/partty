@@ -7,6 +7,38 @@ options and reloads the file when you save. Running shells keep their existing
 processes; launch a new pane to use new shell or startup options. If a save is
 invalid, ParTTY shows a diagnostic and keeps the last valid configuration.
 
+## Action mode
+
+Type `:` in the command palette to see the supported action names. Type or
+complete a name to see its value suggestions. Use the arrow keys to select a
+suggestion, Tab to complete it, and Enter to submit the input. Values use
+TOML syntax: quote strings and leave numbers, arrays, and booleans unquoted.
+
+All keys in `config.toml` can be set with their dotted name, for example
+`:window.effect "off"` or `:terminal.useWebGL true`. If a key is unique,
+its short name also works. Use dotted names to distinguish keys such as
+`font_terminal.family` and `font_ui.family`. For open-ended values such as
+paths and numbers, the suggestions show examples; you can enter any valid
+value. Set tables with TOML inline table syntax, for example
+`:profiles.selection_aliases { a = "local-default" }`.
+
+- `:effect "off"` changes the window effect to `"off"`, `"transparent"`, or
+  `"acrylic"`.
+- `:blink false` turns cursor blinking off. Use `true` to turn it back on.
+- `:trail_start_threshold [0, 0]` changes the cursor trail threshold. Use one
+  non-negative number or a pair `[x, y]`.
+- `:config apply` rereads `config.toml` and clears the session overrides. If the
+  file is missing, it uses defaults.
+
+Overrides survive hide and summon, and take precedence over live file edits
+until you exit ParTTY or successfully run `:config apply`. Actions don’t write
+to `config.toml`. Invalid actions, including a failed `:config apply`, leave
+the active preferences and overrides intact.
+
+Preferences apply at the same point in the app lifecycle as file values.
+For example, spawn defaults apply to new panes, and startup-only settings
+do not replay startup or restart running shells.
+
 ## `[profiles]`
 
 Spawn defaults and picker behavior. **Profile definitions, SSH, WSL, and aliases:** [`profiles.md`](../profiles.md).

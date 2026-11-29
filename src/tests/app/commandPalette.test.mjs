@@ -462,6 +462,34 @@ test("closing clears the rows and reopening rebuilds them", async (t) => {
 	assert.equal(h.rows().length, 2, "reopen rebuilds the rows");
 });
 
+test("selecting a completion row fills the input and keeps the palette open", async (t) => {
+	let ran = false;
+	const h = await setup(t, {
+		commands: () => [],
+		getFilteredCommands: (query) =>
+			query === ":action "
+				? [
+						{
+							id: "value",
+							label: ":action true",
+							run: () => {
+								ran = true;
+							},
+						},
+					]
+				: [{ id: "name", label: ":action", completion: ":action " }],
+	});
+
+	fire(h.input, "keydown", key("Enter"));
+	assert.equal(h.input.value, ":action ");
+	assert.equal(h.api.isOpen(), true);
+	assert.equal(ran, false);
+
+	fire(h.input, "keydown", key("Enter"));
+	assert.equal(ran, true);
+	assert.equal(h.api.isOpen(), false);
+});
+
 test("Tab expands one result without replacing the query or moving selection", async (t) => {
 	let expanded = false;
 	const h = await setup(t, {

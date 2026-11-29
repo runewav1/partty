@@ -1,4 +1,4 @@
-use crate::prefs::{Prefs, parse_prefs};
+use crate::prefs::{ConfigToml, Prefs, parse_config};
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{RecvTimeoutError, sync_channel};
@@ -10,7 +10,7 @@ const SAVE_QUIET_PERIOD: Duration = Duration::from_millis(200);
 pub enum ConfigRead {
     Unchanged,
     Missing,
-    Loaded(Box<Prefs>),
+    Loaded(Box<ConfigToml>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -22,16 +22,46 @@ pub struct ConfigDiagnostic {
 #[derive(Default)]
 pub struct ConfigFile {
     last_source: Option<String>,
+    base: ConfigToml,
+    overrides: crate::runtime_actions::Overrides,
 }
 
 impl ConfigFile {
+    fn effective_prefs(&self) -> Prefs {
+        let selected = self.overrides.apply(self.base.clone());
+        // Runtime theme selection determines the overlay; runtime values
+        // still take precedence over the selected theme's preferences.
+        match crate::theme::app_theme_override(&selected) {
+            Some(themed) => self.overrides.apply(themed).into(),
+            None => selected.into(),
+        }
+    }
+
+    pub fn set_base(&mut self, config: ConfigToml) -> Prefs {
+        self.base = config;
+        self.effective_prefs()
+    }
+
+    pub fn set_override(&mut self, preference: crate::runtime_actions::Preference) -> Prefs {
+        self.overrides.set(preference);
+        self.effective_prefs()
+    }
+
+    /// Bypass the watcher cache and only replace the session state on a valid read.
+    pub fn apply_from_disk(&mut self, path: &Path) -> Result<Prefs, ConfigDiagnostic> {
+        let mut next = Self::default();
+        let prefs = match next.reload(path)? {
+            ConfigRead::Loaded(prefs) => next.set_base(*prefs),
+            _ => next.effective_prefs(),
+        };
+        *self = next;
+        Ok(prefs)
+    }
+
     pub fn reload(&mut self, path: &Path) -> Result<ConfigRead, ConfigDiagnostic> {
-        let diagnostic = |message: String| {
-            eprintln!("{}", message.trim_end());
-            ConfigDiagnostic {
-                path: path.to_owned(),
-                message,
-            }
+        let diagnostic = |message| ConfigDiagnostic {
+            path: path.to_owned(),
+            message,
         };
         let source = match std::fs::read_to_string(path) {
             Ok(source) => source,
@@ -49,7 +79,7 @@ impl ConfigFile {
         }
         // Remember rejected contents too, so repeated events don't reparse the
         // same invalid save or report its error more than once.
-        let result = parse_prefs(&source)
+        let result = parse_config(&source)
             .map(|prefs| ConfigRead::Loaded(Box::new(prefs)))
             .map_err(|error| diagnostic(error.to_string()));
         self.last_source = Some(source);
@@ -108,6 +138,43 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
+    fn explicit_apply_clears_overrides_only_after_a_valid_read() {
+        use crate::runtime_actions::{Action, parse};
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let mut config = ConfigFile::default();
+        let Action::Set(effect) = parse("effect 'off'").unwrap() else {
+            panic!("expected an effect override");
+        };
+        config.set_override(effect);
+        fs::write(
+            &path,
+            "[window]\neffect = \"acrylic\"\nalways_on_top = true\n",
+        )
+        .unwrap();
+        let ConfigRead::Loaded(base) = config.reload(&path).unwrap() else {
+            panic!("expected loaded config");
+        };
+        config.set_base(*base);
+        assert_eq!(config.effective_prefs().window_effect_mode, "off");
+        assert!(config.effective_prefs().always_on_top);
+
+        fs::write(&path, "[window]\nalways_on_top = \"true\"\n").unwrap();
+        assert!(config.apply_from_disk(&path).is_err());
+        assert_eq!(config.effective_prefs().window_effect_mode, "off");
+
+        let source = "[window]\neffect = \"acrylic\"\n";
+        fs::write(&path, source).unwrap();
+        assert_eq!(
+            config.apply_from_disk(&path).unwrap().window_effect_mode,
+            "acrylic"
+        );
+        assert!(!config.effective_prefs().always_on_top);
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    }
+
+    #[test]
     fn reloads_replaced_config_and_keeps_last_good_prefs_on_type_error() {
         let dir = std::env::temp_dir().join(format!(
             "partty-config-reload-{}-{}",
@@ -133,7 +200,7 @@ mod tests {
         let ConfigRead::Loaded(active) = config.reload(&path).unwrap() else {
             panic!("expected loaded config");
         };
-        assert!(active.always_on_top);
+        assert!(active.window.always_on_top);
 
         let staged = dir.join("editor.tmp");
         fs::write(&staged, "[window]\nalways_on_top = \"false\"\n").unwrap();
@@ -147,7 +214,7 @@ mod tests {
         fs::write(&path, "[window]\nalways_on_top = false\n").unwrap();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(
-            matches!(config.reload(&path), Ok(ConfigRead::Loaded(prefs)) if !prefs.always_on_top)
+            matches!(config.reload(&path), Ok(ConfigRead::Loaded(config)) if !config.window.always_on_top)
         );
         assert!(matches!(config.reload(&path), Ok(ConfigRead::Unchanged)));
         drop(watcher);

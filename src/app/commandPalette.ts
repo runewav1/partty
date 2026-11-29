@@ -33,10 +33,12 @@ export type PaletteCommand = {
 	onTab?: () => void;
 	/** Live trailing text (e.g. elapsed time); patched in place on refresh. */
 	status?: string;
-	run: () => void | Promise<void>;
 	remove?: () => void | Promise<void>;
 	removeLabel?: string;
-};
+} & (
+	| { run: () => void | Promise<void>; completion?: never }
+	| { completion: string; run?: never }
+);
 
 export type CommandPaletteMount = {
 	root: HTMLElement;
@@ -48,12 +50,14 @@ export type CommandPaletteMount = {
 		query: string,
 		refresh: () => void,
 	) => readonly PaletteCommand[] | undefined;
-	filteredEmptyText?: string | (() => string);
+	filteredEmptyText?: string | ((query: string) => string);
 	onFilterClosed?: () => void;
 	/** Load persisted / refresh before showing (e.g. custom commands). */
 	onBeforeOpen?: () => Promise<void>;
 	/** Called after close (success or cancel) so host can refocus terminal */
 	onClosed?: () => void;
+	/** Submit the input itself in a custom mode. Null consumes Enter without running. */
+	getInputCommand?: (query: string) => PaletteCommand | null | undefined;
 	/** If set, Tab can complete or change the current query.
 	 *  Receives the current input value and the currently selected command;
 	 *  returns the new input value or null to do nothing. */
@@ -109,6 +113,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 		onFilterClosed,
 		onBeforeOpen,
 		onClosed,
+		getInputCommand,
 		onTabComplete,
 		onQuickSelectKey,
 		refreshMs,
@@ -163,7 +168,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 		emptyMessage =
 			custom && !filtered.length
 				? typeof filteredEmptyText === "function"
-					? filteredEmptyText()
+					? filteredEmptyText(input.value)
 					: (filteredEmptyText ?? "")
 				: "";
 		const retained = selectedId
@@ -303,6 +308,11 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 	}
 
 	async function runCommand(cmd: PaletteCommand): Promise<void> {
+		if (cmd.completion !== undefined) {
+			completeInput(cmd.completion);
+			input.focus();
+			return;
+		}
 		closePalette(true);
 		try {
 			await Promise.resolve(cmd.run());
@@ -311,6 +321,13 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 		} finally {
 			onClosed?.();
 		}
+	}
+
+	function completeInput(value: string): void {
+		input.value = value;
+		input.setSelectionRange(value.length, value.length);
+		selected = 0;
+		scheduleFilter();
 	}
 
 	function runSelected(): void {
@@ -397,10 +414,18 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 		}
 	}
 
+	function flushFilter(): void {
+		if (!filterRaf) return;
+		cancelAnimationFrame(filterRaf);
+		filterRaf = 0;
+		applyFilter();
+	}
+
 	function onKeyDown(e: KeyboardEvent): void {
-		if (!open) return;
+		if (!open || e.isComposing) return;
 		// Escape is handled by the shared overlay stack.
 		if (e.key === "ArrowDown") {
+			flushFilter();
 			e.preventDefault();
 			e.stopPropagation();
 			if (filtered.length) selected = (selected + 1) % filtered.length;
@@ -409,6 +434,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 			return;
 		}
 		if (e.key === "ArrowUp") {
+			flushFilter();
 			e.preventDefault();
 			e.stopPropagation();
 			if (filtered.length)
@@ -420,14 +446,13 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 		if (e.key === "Enter") {
 			e.preventDefault();
 			e.stopPropagation();
-			if (filterRaf) {
-				cancelAnimationFrame(filterRaf);
-				filterRaf = 0;
-				applyFilter();
-			}
-			runSelected();
+			flushFilter();
+			const command = getInputCommand?.(input.value);
+			if (command === undefined) runSelected();
+			else if (command) void runCommand(command);
 			return;
 		}
+		if (e.key === "Tab") flushFilter();
 		if (e.key === "Tab" && (onTabComplete || filtered[selected]?.onTab)) {
 			e.preventDefault();
 			e.stopPropagation();
@@ -438,11 +463,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 				return;
 			}
 			const next = onTabComplete?.(input.value, sel);
-			if (next != null) {
-				if (next !== input.value) input.value = next;
-				selected = 0;
-				scheduleFilter();
-			}
+			if (next != null) completeInput(next);
 			return;
 		}
 		if (
@@ -450,8 +471,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 			!e.ctrlKey &&
 			!e.altKey &&
 			!e.metaKey &&
-			e.key.length === 1 &&
-			!e.isComposing
+			e.key.length === 1
 		) {
 			const cmd = onQuickSelectKey(e.key, input.value);
 			if (cmd) {

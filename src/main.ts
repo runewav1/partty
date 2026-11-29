@@ -4911,6 +4911,20 @@ async function boot(): Promise<void> {
 				});
 			}
 			previewAppTheme(nextUi);
+			if (prevUi.font_terminal !== nextUi.font_terminal) {
+				const fontStack = terminalFontStackFromDocument();
+				for (const host of tabPaneHosts.values()) host.setFontStack(fontStack);
+			}
+		}
+		if (
+			saved.terminal_sideload_openconsole !==
+			previous.terminal_sideload_openconsole
+		) {
+			for (const host of tabPaneHosts.values()) {
+				host.setSideloadOpenconsole(
+					saved.terminal_sideload_openconsole ?? false,
+				);
+			}
 		}
 		if (saved.use_webgl !== previous.use_webgl) {
 			paneRenderers.shed();
@@ -5699,6 +5713,64 @@ async function boot(): Promise<void> {
 		);
 	}
 
+	function paletteActionInput(query: string): string | undefined {
+		if (profilePickerSession || workspacePickerOpen) return undefined;
+		const input = query.trimStart();
+		return input.startsWith(":") ? input.slice(1).trimStart() : undefined;
+	}
+
+	async function runPaletteAction(input: string): Promise<void> {
+		try {
+			await invoke("run_palette_action", { input });
+		} catch (error) {
+			notifications.show({
+				bodyHtml: `<strong class="config-diagnostic-title">Could not run :${escapeHtml(input)}</strong><pre class="config-diagnostic-details">${escapeHtml(String(error).trimEnd())}</pre>`,
+				durationMs: processNotificationShowForRef.v,
+			});
+		}
+	}
+
+	type ActionCompletion = { name: string; path: string; values: string[] };
+	let actionCompletions: readonly ActionCompletion[] | undefined;
+	function actionCommand(input: string): PaletteCommand {
+		return {
+			id: `action-${encodeURIComponent(input)}`,
+			label: `:${input}`,
+			run: () => runPaletteAction(input),
+		};
+	}
+
+	function matchingActionCommands(input: string): PaletteCommand[] {
+		const split = input.search(/\s/);
+		const name = split === -1 ? input : input.slice(0, split);
+		const argument = split === -1 ? "" : input.slice(split).trim();
+		const completions = actionCompletions ?? [];
+		const action = completions.find(
+			(action) => action.name === name || action.path === name,
+		);
+		if (action) {
+			return action.values
+				.filter((value) => {
+					if (!value.startsWith('"')) return value.startsWith(argument);
+					// Accept either TOML quote or a bare prefix when matching.
+					if (argument.startsWith("'"))
+						return `'${value.slice(1, -1)}'`.startsWith(argument);
+					if (argument.startsWith('"')) return value.startsWith(argument);
+					return value.slice(1, -1).startsWith(argument);
+				})
+				.map((value) => actionCommand(`${name} ${value}`));
+		}
+		if (split !== -1) return [];
+		return completions
+			.map((action) => (name.includes(".") ? action.path : action.name))
+			.filter((command) => command.toLowerCase().startsWith(name.toLowerCase()))
+			.map((command) => ({
+				id: `action-name-${command}`,
+				label: `:${command}`,
+				completion: `:${command} `,
+			}));
+	}
+
 	const commandPalette =
 		cpRoot && cpInput && cpList
 			? createCommandPalette({
@@ -5706,20 +5778,43 @@ async function boot(): Promise<void> {
 					input: cpInput,
 					list: cpList,
 					getCommands: () => getMergedPaletteCommands(cpInput?.value ?? ""),
-					getFilteredCommands: (query, refresh) =>
-						workspaceSearch.filter(
+					getFilteredCommands: (query, refresh) => {
+						const action = paletteActionInput(query);
+						if (action !== undefined) {
+							workspaceSearch.clear();
+							return matchingActionCommands(action);
+						}
+						return workspaceSearch.filter(
 							query,
 							lp.scrollback_search_lines,
 							refresh,
 							!profilePickerSession && !workspacePickerOpen,
-						),
-					filteredEmptyText: () => workspaceSearch.emptyText,
+						);
+					},
+					filteredEmptyText: (query) =>
+						paletteActionInput(query) !== undefined
+							? ""
+							: workspaceSearch.emptyText,
+					getInputCommand: (query) => {
+						const action = paletteActionInput(query)?.trimEnd();
+						return action === undefined
+							? undefined
+							: action
+								? actionCommand(action)
+								: null;
+					},
 					onFilterClosed: workspaceSearch.clear,
 					onBeforeOpen: async () => {
 						closeHelpPanel();
 						// Don't block open on profile re-detection (shell/WSL probes).
 						// Use cached profiles while refreshing in the background.
 						profilesReady = refreshProfilesList();
+						actionCompletions ??= await invoke<ActionCompletion[]>(
+							"palette_action_completions",
+						).catch((error) => {
+							console.error("Could not load action completions", error);
+							return undefined;
+						});
 					},
 					onClosed: () => {
 						profilePickerSession = null;
@@ -5727,7 +5822,9 @@ async function boot(): Promise<void> {
 						workspacePickerIds = [];
 						getFocusedTerm()?.focus();
 					},
-					onTabComplete: (_currentInput, selected) => {
+					onTabComplete: (currentInput, selected) => {
+						if (paletteActionInput(currentInput) !== undefined)
+							return selected?.completion ?? selected?.label ?? null;
 						if (profileBehaviorRef.v.palette_tab_profile_picker) {
 							const action = profileActionForPaletteCommandId(selected?.id);
 							if (action) {

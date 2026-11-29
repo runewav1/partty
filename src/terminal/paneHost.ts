@@ -761,6 +761,18 @@ export class PaneHost {
 		}
 	}
 
+	setFontStack(fontStack: string): void {
+		if (fontStack === this.opts.fontStack) return;
+		this.opts.fontStack = fontStack;
+		for (const pt of this.terminals.values()) {
+			pt.term.options.fontFamily = fontStack;
+		}
+	}
+
+	setSideloadOpenconsole(enabled: boolean): void {
+		this.opts.sideloadOpenconsole = enabled;
+	}
+
 	setScrollbackLines(lines: number): void {
 		const scrollback = Math.max(0, Math.min(50_000, Math.floor(lines)));
 		const shrank = scrollback < this.opts.scrollbackLines;

@@ -78,6 +78,8 @@ https://github.com/user-attachments/assets/50b6efde-94e8-49dc-b8a8-38c7b454d877
   browse or search tabs and their panes, see running commands or idle panes, and
   jump to a result. Programs that emit terminal progress also show a ring in
   the palette and on their tab.
+- Type `:` for [session actions](docs/config/config.toml.md#action-mode), such as
+  `:effect "off"` or `:config apply`.
 
 ### Theming
 

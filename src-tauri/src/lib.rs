@@ -7,6 +7,7 @@ mod prefs;
 mod profile_icons;
 mod profiles;
 mod pty;
+mod runtime_actions;
 mod shared_ring;
 mod shell_discovery;
 mod subprocess;
@@ -1006,9 +1007,36 @@ fn set_app_theme(app: AppHandle, active: String, variant: String) -> Result<(), 
     let path = prefs::config_toml_path().ok_or("could not resolve config.toml")?;
     let prefs = theme::save_selection(&path, &active, &variant)?;
     let state = app.state::<AppState>();
-    set_config_diagnostic(&app, &state, None);
-    apply_prefs(&app, &state, theme::apply_app_theme(prefs));
+    apply_file_prefs(&app, &state, prefs);
     Ok(())
+}
+
+#[tauri::command]
+fn run_palette_action(app: AppHandle, input: String) -> Result<(), String> {
+    use runtime_actions::Action;
+
+    let state = app.state::<AppState>();
+    let prefs = match runtime_actions::parse(&input)? {
+        Action::ApplyConfig => {
+            let path = prefs::config_toml_path().ok_or("could not resolve config.toml")?;
+            let prefs = state
+                .config
+                .lock()
+                .apply_from_disk(&path)
+                .map_err(|error| error.message)?;
+            set_config_diagnostic(&app, &state, None);
+            prefs
+        }
+        Action::Set(preference) => state.config.lock().set_override(preference),
+    };
+    apply_prefs(&app, &state, prefs);
+    Ok(())
+}
+
+fn apply_file_prefs(app: &AppHandle, state: &AppState, config: prefs::ConfigToml) {
+    let effective = state.config.lock().set_base(config);
+    set_config_diagnostic(app, state, None);
+    apply_prefs(app, state, effective);
 }
 
 fn apply_prefs(app: &AppHandle, state: &AppState, prefs: Prefs) {
@@ -1060,11 +1088,11 @@ fn reload_config(app: &AppHandle, path: &std::path::Path) {
     match read {
         Ok(ConfigRead::Unchanged) => {}
         Ok(ConfigRead::Missing) => set_config_diagnostic(app, &state, None),
-        Ok(ConfigRead::Loaded(prefs)) => {
-            set_config_diagnostic(app, &state, None);
-            apply_prefs(app, &state, theme::apply_app_theme(*prefs));
+        Ok(ConfigRead::Loaded(prefs)) => apply_file_prefs(app, &state, *prefs),
+        Err(diagnostic) => {
+            eprintln!("{}", diagnostic.message.trim_end());
+            set_config_diagnostic(app, &state, Some(diagnostic));
         }
-        Err(diagnostic) => set_config_diagnostic(app, &state, Some(diagnostic)),
     }
 }
 
@@ -1112,10 +1140,13 @@ pub fn run() {
     if let Some(path) = &config_path {
         match config.reload(path) {
             Ok(conf_reload::ConfigRead::Loaded(prefs)) => {
-                loaded.prefs = theme::apply_app_theme(*prefs);
+                loaded.prefs = config.set_base(*prefs);
             }
             Ok(_) => {}
-            Err(diagnostic) => loaded.config_diagnostic = Some(diagnostic),
+            Err(diagnostic) => {
+                eprintln!("{}", diagnostic.message.trim_end());
+                loaded.config_diagnostic = Some(diagnostic);
+            }
         }
     }
     window_state::sanitize_window_state(&mut loaded.window);
@@ -1200,6 +1231,8 @@ pub fn run() {
             workspaces::list_workspaces,
             workspaces::read_workspace,
             set_app_theme,
+            run_palette_action,
+            runtime_actions::palette_action_completions,
             toggle_overlay,
             webview_boot_complete,
             commit_show_window,

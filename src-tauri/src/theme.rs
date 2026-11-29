@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
 
-use super::prefs::{self, ConfigToml, Prefs};
+use super::prefs::{self, ConfigToml};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThemeToml {
@@ -100,42 +100,37 @@ fn merge_toml_values(base: toml::Value, overlay: toml::Value) -> toml::Value {
     }
 }
 
-fn resolve_theme_prefs(base: &Prefs, overlay_val: toml::Value) -> Result<Prefs, String> {
-    let base_config = ConfigToml::from(base);
-    let base_val = toml::Value::try_from(&base_config).map_err(|e| e.to_string())?;
+fn resolve_theme_prefs(base: &ConfigToml, overlay_val: toml::Value) -> Result<ConfigToml, String> {
+    let base_val = toml::Value::try_from(base).map_err(|e| e.to_string())?;
     let merged_val = merge_toml_values(base_val, overlay_val);
-    let merged_config: ConfigToml = toml::Value::try_into(merged_val).map_err(|e| e.to_string())?;
-    Ok(Prefs::from(merged_config))
+    merged_val.try_into().map_err(|e| e.to_string())
 }
 
-pub fn apply_app_theme(base: Prefs) -> Prefs {
-    let Some(name) = base.ui_theme.strip_prefix("custom:") else {
-        return base;
-    };
-    match load_theme(name).and_then(|theme| resolve_app_theme(&base, theme)) {
-        Ok(Some(active)) => return active,
-        Ok(None) => {}
-        Err(error) => eprintln!("Could not apply theme {name}: {error}"),
-    }
-    base
+pub fn app_theme_override(base: &ConfigToml) -> Option<ConfigToml> {
+    let name = base.theme.active.strip_prefix("custom:")?;
+    load_theme(name)
+        .and_then(|theme| resolve_app_theme(base, theme))
+        .unwrap_or_else(|error| {
+            eprintln!("Could not apply theme {name}: {error}");
+            None
+        })
 }
 
-fn resolve_app_theme(base: &Prefs, theme: ThemeToml) -> Result<Option<Prefs>, String> {
+fn resolve_app_theme(base: &ConfigToml, theme: ThemeToml) -> Result<Option<ConfigToml>, String> {
     let mut variants = theme.variants.into_iter();
-    let variant = if base.ui_theme_variant == "default" {
+    let variant = if base.theme.variant == "default" {
         variants.next()
     } else {
-        variants.find(|v| v.id == base.ui_theme_variant)
+        variants.find(|v| v.id == base.theme.variant)
     };
-    if variant.is_none() && base.ui_theme_variant != "default" {
+    if variant.is_none() && base.theme.variant != "default" {
         return Ok(None);
     }
     let Some(overlay) = merge_theme_overrides(theme.prefs, variant.and_then(|v| v.prefs)) else {
         return Ok(None);
     };
     let mut active = resolve_theme_prefs(base, overlay)?;
-    active.ui_theme.clone_from(&base.ui_theme);
-    active.ui_theme_variant.clone_from(&base.ui_theme_variant);
+    active.theme.clone_from(&base.theme);
     Ok(Some(active))
 }
 
@@ -149,7 +144,7 @@ fn merge_theme_overrides(
     }
 }
 
-pub fn save_selection(path: &Path, active: &str, variant: &str) -> Result<Prefs, String> {
+pub fn save_selection(path: &Path, active: &str, variant: &str) -> Result<ConfigToml, String> {
     fn read_config(path: &Path) -> io::Result<Option<String>> {
         match fs::read_to_string(path) {
             Ok(source) => Ok(Some(source)),
@@ -179,7 +174,7 @@ pub fn save_selection(path: &Path, active: &str, variant: &str) -> Result<Prefs,
         theme.insert(key, toml_edit::Item::Value(value));
     }
     let updated = doc.to_string();
-    let prefs = prefs::parse_prefs(&updated).map_err(|error| error.to_string())?;
+    let prefs = prefs::parse_config(&updated).map_err(|error| error.to_string())?;
     if updated != source {
         let mut staged =
             tempfile::NamedTempFile::new_in(path.parent().expect("config file has a parent"))
@@ -255,8 +250,8 @@ mod tests {
         std::fs::write(&path, source).unwrap();
         let prefs = super::save_selection(&path, "custom:example", "warm").unwrap();
         let updated = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(prefs.ui_theme, "custom:example");
-        assert_eq!(prefs.ui_theme_variant, "warm");
+        assert_eq!(prefs.theme.active, "custom:example");
+        assert_eq!(prefs.theme.variant, "warm");
         assert!(updated.starts_with("# keep this\n[theme]\n"));
         assert!(updated.contains("active = \"custom:example\" # current\n"));
         assert!(updated.ends_with("\n[future]\nvalue = 42\n"));
@@ -306,7 +301,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(super::Prefs::default().ui_theme, "partty");
+        assert_eq!(super::ConfigToml::default().theme.active, "partty");
     }
 
     fn parse(text: &str) -> Value {
@@ -344,15 +339,13 @@ size = 19.0
         assert_eq!(info.variants[0].colors["--term-bg"], "#161616");
         assert_eq!(info.variants[1].colors["--term-bg"], "#000000");
         for (variant, size) in [("default", 17.0), ("warm", 17.0), ("cool", 19.0)] {
-            let base = super::Prefs {
-                ui_theme_variant: variant.into(),
-                ..Default::default()
-            };
+            let mut base = super::ConfigToml::default();
+            base.theme.variant = variant.into();
             let resolved = super::resolve_app_theme(&base, theme.clone())
                 .unwrap()
                 .unwrap();
-            assert_eq!(resolved.terminal_font_size, size);
-            assert_eq!(resolved.ui_theme_variant, variant);
+            assert_eq!(resolved.font.size, size);
+            assert_eq!(resolved.theme.variant, variant);
         }
         let mut duplicate = theme;
         duplicate.variants[1].id = "warm".into();

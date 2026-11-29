@@ -1146,12 +1146,21 @@ pub struct UiSection {
     pub hide_tooltips: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ThemeSection {
     #[serde(default = "default_ui_theme")]
     pub active: String,
     #[serde(default = "default_ui_theme_variant")]
     pub variant: String,
+}
+
+impl Default for ThemeSection {
+    fn default() -> Self {
+        Self {
+            active: default_ui_theme(),
+            variant: default_ui_theme_variant(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -1567,9 +1576,9 @@ pub fn save_window_state(ws: &WindowState) {
     }
 }
 
-pub(crate) fn parse_prefs(source: &str) -> Result<Prefs, toml::de::Error> {
+pub(crate) fn parse_config(source: &str) -> Result<ConfigToml, toml::de::Error> {
     match toml::from_str::<ConfigToml>(source) {
-        Ok(config) => Ok(config.into()),
+        Ok(config) => Ok(config),
         Err(error) => {
             if error.message().contains("duplicate")
                 && let Some(span) = error.span()
@@ -1577,7 +1586,7 @@ pub(crate) fn parse_prefs(source: &str) -> Result<Prefs, toml::de::Error> {
             {
                 let mut config: ConfigToml = toml::from_str(&stripped)?;
                 config.profiles.selection_aliases = aliases;
-                return Ok(config.into());
+                return Ok(config);
             }
             Err(error)
         }
@@ -1651,7 +1660,7 @@ b = "ok"
 
 [window]
 "#;
-        let map = parse_prefs(text).unwrap().profile_selection_aliases;
+        let map = Prefs::from(parse_config(text).unwrap()).profile_selection_aliases;
         assert!(!map.contains_key("a"));
         assert_eq!(map.get("b").map(String::as_str), Some("ok"));
     }

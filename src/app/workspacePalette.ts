@@ -22,7 +22,7 @@ export type WorkspacePalettePane = PaneNameParts & {
 	toggleMatches?: () => void;
 	runMatch?: (match: ScrollbackMatch) => void;
 	progress: PtyProgress | null;
-	run: PaletteCommand["run"];
+	run: () => void | Promise<void>;
 };
 
 export type WorkspacePaletteTab = {
@@ -31,7 +31,7 @@ export type WorkspacePaletteTab = {
 	label: string;
 	progress: PtyProgress | null;
 	panes: WorkspacePalettePane[];
-	run: PaletteCommand["run"];
+	run: () => void | Promise<void>;
 };
 
 export function parseWorkspaceSearch(query: string): {

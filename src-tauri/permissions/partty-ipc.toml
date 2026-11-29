@@ -19,6 +19,8 @@ commands.allow = [
   "list_themes",
   "read_theme",
   "set_app_theme",
+  "run_palette_action",
+  "palette_action_completions",
   "toggle_overlay",
   "webview_boot_complete",
   "commit_show_window",
