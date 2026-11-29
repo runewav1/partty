@@ -2,6 +2,11 @@
 
 **Path:** `~/.partty/config.toml`
 
+Create or edit this file in a text editor. ParTTY uses defaults for omitted
+options and reloads the file when you save. Running shells keep their existing
+processes; launch a new pane to use new shell or startup options. If a save is
+invalid, ParTTY shows a diagnostic and keeps the last valid configuration.
+
 ## `[profiles]`
 
 Spawn defaults and picker behavior. **Profile definitions, SSH, WSL, and aliases:** [`profiles.md`](../profiles.md).

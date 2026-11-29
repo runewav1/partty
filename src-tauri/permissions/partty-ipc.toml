@@ -18,7 +18,7 @@ commands.allow = [
   "set_pty_output_unlocked",
   "list_themes",
   "read_theme",
-  "set_prefs",
+  "set_app_theme",
   "toggle_overlay",
   "webview_boot_complete",
   "commit_show_window",

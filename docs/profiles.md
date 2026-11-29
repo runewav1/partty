@@ -248,7 +248,7 @@ Useful OpenSSH options (via `ssh_args` or `commandline`):
 
 ### Selection aliases
 
-Config-only (`[profiles.selection_aliases]`). Not in Settings; Settings saves preserve the table.
+Define these aliases in `[profiles.selection_aliases]` in `config.toml`.
 
 | Rule     | Detail                                                                                        |
 | -------- | --------------------------------------------------------------------------------------------- |

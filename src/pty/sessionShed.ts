@@ -1,10 +1,8 @@
 import { clearPaneLayout } from "./../terminal/paneLayout";
 import {
 	COMMAND_PALETTE_POS_KEY,
-	DEFER_PTY_REINIT_KEY,
 	HELP_PANEL_POS_KEY,
 	SESSION_SHED_ON_EXIT_KEY,
-	SETTINGS_PANEL_POS_KEY,
 	TAB_LAYOUT_PREFIX,
 	TABS_HIDDEN_KEY,
 	TABS_STATE_KEY,
@@ -55,9 +53,7 @@ export function shedSessionLocalState(): void {
 		}
 		clearPaneLayout();
 		localStorage.removeItem(TABS_HIDDEN_KEY);
-		localStorage.removeItem(DEFER_PTY_REINIT_KEY);
 		localStorage.removeItem(THEME_MODAL_POS_KEY);
-		localStorage.removeItem(SETTINGS_PANEL_POS_KEY);
 		localStorage.removeItem(HELP_PANEL_POS_KEY);
 		localStorage.removeItem(COMMAND_PALETTE_POS_KEY);
 	} catch {

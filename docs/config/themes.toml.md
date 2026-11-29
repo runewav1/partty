@@ -68,6 +68,9 @@ variant = "latte"
 `variant = "default"` (or omitted) selects the first declared variant.
 An unknown explicit variant or missing theme falls back to Partty. Profiles
 may use `theme = "catppuccin/latte"`; pane/profile themes never apply `[prefs]`.
+Choosing an app theme in the palette updates only `[theme].active` and
+`[theme].variant` in `config.toml`. Theme preferences are applied at runtime,
+so switching away restores the base preferences from `config.toml`.
 
 A separate `favorite.toml` can join this family with `family = "catppuccin"`
 and its own `name` and `[colors]`, without nesting any variants. It is selected

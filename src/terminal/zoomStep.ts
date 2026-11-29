@@ -2,7 +2,7 @@
  * Ctrl+wheel terminal font-size zoom geometry.
  *
  * Bounds mirror the historic inline font zoom limits (6..32 px) while letting
- * the per-notch step be configured via Settings. Pure module (no imports, no
+ * the per-notch step be configured in `config.toml`. Pure module (no imports, no
  * DOM) so the math is directly unit-testable in Node.
  */
 

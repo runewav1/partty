@@ -45,9 +45,10 @@ test("theme choices require installed files, refresh on open, and never cascade 
 						stateReads++;
 						return { prefs };
 					}
-					if (command === "set_prefs") {
-						saved.push(args.prefs);
-						Object.assign(prefs, args.prefs);
+					if (command === "set_app_theme") {
+						saved.push(args);
+						prefs.ui_theme = args.active;
+						prefs.ui_theme_variant = args.variant;
 					}
 				},
 			},
@@ -99,9 +100,10 @@ test("theme choices require installed files, refresh on open, and never cascade 
 	});
 	rows.find((row) => row.textContent.includes("example")).dispatch("click", {});
 	await committed;
-	assert.equal(saved[0].ui_theme, "custom:example");
-	assert.equal(saved[0].font_size, 17);
-	assert.equal(saved[0].pane_gap, 9);
+	assert.deepEqual(
+		{ ...saved[0] },
+		{ active: "custom:example", variant: "default" },
+	);
 	installed.set("example", {
 		name: "Example",
 		family: "favorites",

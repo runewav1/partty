@@ -1,6 +1,6 @@
 import { DEFAULT_TERMINAL_FONT_STACK } from "../terminal/uiTheme";
 import { applyMotionPreferences } from "../util/motion";
-import type { ParttyPrefs } from "./settingsPanel";
+import type { ParttyPrefs } from "./prefs";
 
 export function applyTerminalDisplayPrefs(
 	raw: Partial<ParttyPrefs>,

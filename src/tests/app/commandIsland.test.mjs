@@ -1,7 +1,7 @@
 /**
  * Lifecycle regression tests for the shared command island host.
  *
- * The island coordinates mutually-exclusive surfaces (palette, settings, help,
+ * The island coordinates mutually-exclusive surfaces (palette, help,
  * theme, find) without a DOM dependency, so the coordinator contract can be
  * exercised directly: adopt once, present makes one view active, switching
  * closes the previous view, and dismissing the active view hides the host only

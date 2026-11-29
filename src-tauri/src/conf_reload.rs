@@ -25,10 +25,6 @@ pub struct ConfigFile {
 }
 
 impl ConfigFile {
-    pub fn record_save(&mut self, source: String) {
-        self.last_source = Some(source);
-    }
-
     pub fn reload(&mut self, path: &Path) -> Result<ConfigRead, ConfigDiagnostic> {
         let diagnostic = |message: String| {
             eprintln!("{}", message.trim_end());

@@ -90,8 +90,10 @@ https://github.com/user-attachments/assets/50b6efde-94e8-49dc-b8a8-38c7b454d877
 
 ### Manual configuration, designed for versioning
 
-- Configure everything how you want, store in a repository, move it where you need to and jump back in. Classic
-  dotfiles style (stored under `~/.partty`).
+- Edit [`~/.partty/config.toml`](docs/config/config.toml.md) in your editor.
+  ParTTY reloads it on save and reports invalid edits in the notification stack.
+- Keep your configuration in version control or move it between machines.
+  The app theme picker writes only the theme selection to `config.toml`.
 
 ## Performance
 

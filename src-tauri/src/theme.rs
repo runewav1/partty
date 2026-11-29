@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io::{self, Write};
+use std::path::Path;
 
 use super::prefs::{self, ConfigToml, Prefs};
 
@@ -36,7 +38,6 @@ pub struct ThemeVariantInfo {
     pub id: String,
     pub name: String,
     pub colors: HashMap<String, String>,
-    pub prefs: Option<Prefs>,
 }
 
 const fn default_version() -> u32 {
@@ -48,7 +49,6 @@ pub struct ThemeInfo {
     pub name: String,
     pub family: String,
     pub colors: HashMap<String, String>,
-    pub prefs: Option<Prefs>,
     pub variants: Vec<ThemeVariantInfo>,
 }
 
@@ -108,6 +108,93 @@ fn resolve_theme_prefs(base: &Prefs, overlay_val: toml::Value) -> Result<Prefs, 
     Ok(Prefs::from(merged_config))
 }
 
+pub fn apply_app_theme(base: Prefs) -> Prefs {
+    let Some(name) = base.ui_theme.strip_prefix("custom:") else {
+        return base;
+    };
+    match load_theme(name).and_then(|theme| resolve_app_theme(&base, theme)) {
+        Ok(Some(active)) => return active,
+        Ok(None) => {}
+        Err(error) => eprintln!("Could not apply theme {name}: {error}"),
+    }
+    base
+}
+
+fn resolve_app_theme(base: &Prefs, theme: ThemeToml) -> Result<Option<Prefs>, String> {
+    let mut variants = theme.variants.into_iter();
+    let variant = if base.ui_theme_variant == "default" {
+        variants.next()
+    } else {
+        variants.find(|v| v.id == base.ui_theme_variant)
+    };
+    if variant.is_none() && base.ui_theme_variant != "default" {
+        return Ok(None);
+    }
+    let Some(overlay) = merge_theme_overrides(theme.prefs, variant.and_then(|v| v.prefs)) else {
+        return Ok(None);
+    };
+    let mut active = resolve_theme_prefs(base, overlay)?;
+    active.ui_theme.clone_from(&base.ui_theme);
+    active.ui_theme_variant.clone_from(&base.ui_theme_variant);
+    Ok(Some(active))
+}
+
+fn merge_theme_overrides(
+    base: Option<toml::Value>,
+    variant: Option<toml::Value>,
+) -> Option<toml::Value> {
+    match (base, variant) {
+        (Some(base), Some(variant)) => Some(merge_toml_values(base, variant)),
+        (base, variant) => variant.or(base),
+    }
+}
+
+pub fn save_selection(path: &Path, active: &str, variant: &str) -> Result<Prefs, String> {
+    fn read_config(path: &Path) -> io::Result<Option<String>> {
+        match fs::read_to_string(path) {
+            Ok(source) => Ok(Some(source)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
+    let original = read_config(path).map_err(|error| error.to_string())?;
+    let source = original.as_deref().unwrap_or_default();
+    let mut doc = source
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|error| error.to_string())?;
+    let theme = doc
+        .entry("theme")
+        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_like_mut()
+        .ok_or("Expected [theme] to be a table")?;
+    for (key, selection) in [("active", active), ("variant", variant)] {
+        let mut value = toml_edit::Value::from(selection);
+        if let Some(previous) = theme.get(key).and_then(toml_edit::Item::as_value) {
+            if previous.as_str() == Some(selection) {
+                continue;
+            }
+            *value.decor_mut() = previous.decor().clone();
+        }
+        theme.insert(key, toml_edit::Item::Value(value));
+    }
+    let updated = doc.to_string();
+    let prefs = prefs::parse_prefs(&updated).map_err(|error| error.to_string())?;
+    if updated != source {
+        let mut staged =
+            tempfile::NamedTempFile::new_in(path.parent().expect("config file has a parent"))
+                .map_err(|error| error.to_string())?;
+        staged
+            .write_all(updated.as_bytes())
+            .map_err(|error| error.to_string())?;
+        if read_config(path).map_err(|error| error.to_string())? != original {
+            return Err("config.toml changed while saving the theme; try again".into());
+        }
+        staged.persist(path).map_err(|error| error.to_string())?;
+    }
+    Ok(prefs)
+}
+
 // ---------------------------------------------------------------------------
 // Tauri commands
 // ---------------------------------------------------------------------------
@@ -118,16 +205,12 @@ pub fn list_themes() -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-pub fn read_theme(
-    state: tauri::State<'_, crate::AppState>,
-    name: String,
-) -> Result<ThemeInfo, String> {
+pub fn read_theme(name: String) -> Result<ThemeInfo, String> {
     let theme = load_theme(&name)?;
-    let base = state.persisted.lock().prefs.clone();
-    resolve_theme_info(&name, theme, &base)
+    resolve_theme_info(&name, theme)
 }
 
-fn resolve_theme_info(slug: &str, theme: ThemeToml, base: &Prefs) -> Result<ThemeInfo, String> {
+fn resolve_theme_info(slug: &str, theme: ThemeToml) -> Result<ThemeInfo, String> {
     let mut ids = std::collections::HashSet::new();
     let mut variants = Vec::with_capacity(theme.variants.len());
     for variant in theme.variants {
@@ -137,10 +220,6 @@ fn resolve_theme_info(slug: &str, theme: ThemeToml, base: &Prefs) -> Result<Them
         }
         let mut colors = theme.colors.clone();
         colors.extend(variant.colors);
-        let overlay = match (theme.prefs.clone(), variant.prefs) {
-            (Some(base), Some(overlay)) => Some(merge_toml_values(base, overlay)),
-            (base, overlay) => overlay.or(base),
-        };
         variants.push(ThemeVariantInfo {
             id: variant.id.clone(),
             name: if variant.name.is_empty() {
@@ -149,9 +228,6 @@ fn resolve_theme_info(slug: &str, theme: ThemeToml, base: &Prefs) -> Result<Them
                 variant.name
             },
             colors,
-            prefs: overlay
-                .map(|overlay| resolve_theme_prefs(base, overlay))
-                .transpose()?,
         });
     }
     Ok(ThemeInfo {
@@ -162,10 +238,6 @@ fn resolve_theme_info(slug: &str, theme: ThemeToml, base: &Prefs) -> Result<Them
             theme.family
         },
         colors: theme.colors,
-        prefs: theme
-            .prefs
-            .map(|overlay| resolve_theme_prefs(base, overlay))
-            .transpose()?,
         variants,
     })
 }
@@ -174,6 +246,26 @@ fn resolve_theme_info(slug: &str, theme: ThemeToml, base: &Prefs) -> Result<Them
 mod tests {
     use super::merge_toml_values;
     use toml::Value;
+
+    #[test]
+    fn saving_a_theme_preserves_the_rest_of_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let source = "# keep this\n[theme]\nactive = 'partty' # current\n\n[future]\nvalue = 42\n";
+        std::fs::write(&path, source).unwrap();
+        let prefs = super::save_selection(&path, "custom:example", "warm").unwrap();
+        let updated = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(prefs.ui_theme, "custom:example");
+        assert_eq!(prefs.ui_theme_variant, "warm");
+        assert!(updated.starts_with("# keep this\n[theme]\n"));
+        assert!(updated.contains("active = \"custom:example\" # current\n"));
+        assert!(updated.ends_with("\n[future]\nvalue = 42\n"));
+
+        let invalid = "[pane]\nno_border = \"not a boolean\"\n";
+        std::fs::write(&path, invalid).unwrap();
+        assert!(super::save_selection(&path, "partty", "default").is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+    }
 
     #[test]
     fn resource_presets_are_valid_colors_only_themes() {
@@ -196,18 +288,12 @@ mod tests {
             );
             assert_eq!(theme.version, 1);
             assert!(theme.prefs.is_none());
-            let info =
-                super::resolve_theme_info("fixture", theme, &super::Prefs::default()).unwrap();
+            assert!(theme.variants.iter().all(|v| v.prefs.is_none()));
+            let info = super::resolve_theme_info("fixture", theme).unwrap();
             let palettes: Vec<_> = if info.variants.is_empty() {
                 vec![&info.colors]
             } else {
-                info.variants
-                    .iter()
-                    .map(|v| {
-                        assert!(v.prefs.is_none());
-                        &v.colors
-                    })
-                    .collect()
+                info.variants.iter().map(|v| &v.colors).collect()
             };
             for colors in palettes {
                 assert!(colors.contains_key("--term-bg"));
@@ -251,25 +337,26 @@ size = 19.0
 "##,
         )
         .unwrap();
-        let info =
-            super::resolve_theme_info("test", theme.clone(), &super::Prefs::default()).unwrap();
+        let info = super::resolve_theme_info("test", theme.clone()).unwrap();
         assert_eq!(info.family, "favorites");
         assert_eq!(info.variants[0].id, "warm");
         assert_eq!(info.variants[1].id, "cool");
         assert_eq!(info.variants[0].colors["--term-bg"], "#161616");
         assert_eq!(info.variants[1].colors["--term-bg"], "#000000");
-        assert!(info.variants[0].prefs.is_some());
-        assert_eq!(
-            info.variants[0].prefs.as_ref().unwrap().terminal_font_size,
-            17.0
-        );
-        assert_eq!(
-            info.variants[1].prefs.as_ref().unwrap().terminal_font_size,
-            19.0
-        );
+        for (variant, size) in [("default", 17.0), ("warm", 17.0), ("cool", 19.0)] {
+            let base = super::Prefs {
+                ui_theme_variant: variant.into(),
+                ..Default::default()
+            };
+            let resolved = super::resolve_app_theme(&base, theme.clone())
+                .unwrap()
+                .unwrap();
+            assert_eq!(resolved.terminal_font_size, size);
+            assert_eq!(resolved.ui_theme_variant, variant);
+        }
         let mut duplicate = theme;
         duplicate.variants[1].id = "warm".into();
-        assert!(super::resolve_theme_info("test", duplicate, &super::Prefs::default()).is_err());
+        assert!(super::resolve_theme_info("test", duplicate).is_err());
     }
 
     #[test]

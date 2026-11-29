@@ -66,12 +66,10 @@ type ThemeInfo = {
 	name: string;
 	family: string;
 	colors: ThemeCssVars;
-	prefs: Record<string, unknown> | null;
 	variants?: {
 		id: string;
 		name: string;
 		colors: ThemeCssVars;
-		prefs: Record<string, unknown> | null;
 	}[];
 };
 export type ThemeOption = {
@@ -80,7 +78,6 @@ export type ThemeOption = {
 	family: string;
 	label: string;
 	colors: ThemeCssVars;
-	prefs: Record<string, unknown> | null;
 };
 let customThemes: ThemeOption[] = [];
 const PARTTY_OPTION: ThemeOption = {
@@ -89,7 +86,6 @@ const PARTTY_OPTION: ThemeOption = {
 	family: DEFAULT_THEME_ID,
 	label: "Partty",
 	colors: PARTTY_COLORS,
-	prefs: null,
 };
 let customThemesReady: Promise<void> | null = null;
 let customThemesLoading: Promise<void> | null = null;
@@ -133,7 +129,6 @@ async function readCustomThemes(): Promise<void> {
 									id: "default",
 									name: "",
 									colors: info.colors,
-									prefs: info.prefs,
 								},
 							];
 					return variants.map(
@@ -145,7 +140,6 @@ async function readCustomThemes(): Promise<void> {
 								? `${info.name || name} — ${variant.name}`
 								: info.name || name,
 							colors: variant.colors,
-							prefs: variant.prefs,
 						}),
 					);
 				} catch {

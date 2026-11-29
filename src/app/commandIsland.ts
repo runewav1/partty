@@ -2,7 +2,7 @@
  * Shared command island.
  *
  * A single host positioned inside `#terminal-stage` (directly below the tab
- * area) owns every command-driven surface: the command palette, settings,
+ * area) owns every command-driven surface: the command palette,
  * theme picker, terminal find, and the shortcut reference. Views are adopted
  * once at startup; only one may be presented at a time, so surfaces can never
  * stack, leave stale Escape entries behind, or fight over focus.

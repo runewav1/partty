@@ -286,7 +286,7 @@ pub struct Prefs {
     pub palette_tab_profile_picker: bool,
     #[serde(default = "default_true")]
     pub new_tab_uses_default_profile: bool,
-    /// Profile ids hidden from the picker / Settings list (files remain on disk).
+    /// Profile ids hidden from pickers (files remain on disk).
     #[serde(default)]
     pub profile_omit: Vec<String>,
     /// Show cached exe/distro icons in the `@profile` palette list.
@@ -852,7 +852,7 @@ pub struct ProfilesSection {
     /// Fallback shell when a local profile omits `shell` (incl. `local-default`).
     #[serde(default = "default_shell_command")]
     pub shell: String,
-    /// Default start directory (Settings → Start in).
+    /// Default start directory.
     #[serde(default)]
     pub initial_dir: Option<String>,
     #[serde(default = "default_true")]
@@ -1582,14 +1582,6 @@ pub(crate) fn parse_prefs(source: &str) -> Result<Prefs, toml::de::Error> {
             Err(error)
         }
     }
-}
-
-pub fn save_prefs(prefs: &Prefs) -> Result<String, String> {
-    let path = config_toml_path().ok_or("could not resolve config.toml")?;
-    let config = ConfigToml::from(prefs);
-    let source = toml::to_string_pretty(&config).map_err(|error| error.to_string())?;
-    fs::write(path, &source).map_err(|error| error.to_string())?;
-    Ok(source)
 }
 
 pub fn save_state(ws: &WindowState) {

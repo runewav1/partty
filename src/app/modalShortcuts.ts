@@ -3,7 +3,7 @@
  *
  * The command island shows at most one surface at a time, and surfaces are
  * mutually exclusive: presenting one closes the others. Users still expect the
- * existing keybinds to *switch* between surfaces (palette, settings, help,
+ * existing keybinds to *switch* between surfaces (palette, help,
  * find) without first dismissing the current one, so a shortcut that summons a
  * surface must run even while another surface's search field owns focus.
  * Shortcuts that mutate pane/tab/window state stay suppressed inside an open
@@ -24,13 +24,7 @@ export type FocusTarget =
 	| null
 	| undefined;
 
-/** Island surfaces that own focus and may be switched between. */
-const COMMAND_SURFACE_SELECTORS = [
-	"#command-palette",
-	"#settings-panel",
-] as const;
-
-/** Blocking dialogs excluded from settings/help surface switching. */
+/** Blocking dialogs excluded from command surface switching. */
 const BLOCKING_DIALOG_SELECTORS = [
 	".partty-dialog-panel",
 	".partty-dialog-input",
@@ -49,7 +43,7 @@ function matchesAny(
 
 /** True when the event target lives inside one of the switchable surfaces. */
 export function isInCommandSurface(target: FocusTarget): boolean {
-	return matchesAny(target, COMMAND_SURFACE_SELECTORS);
+	return Boolean(target?.closest?.("#command-palette"));
 }
 
 /** True when the event target lives inside a blocking dialog. */

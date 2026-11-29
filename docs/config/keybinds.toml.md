@@ -57,7 +57,6 @@ All configurable actions and their defaults:
 | `window_move_prev_monitor`      | `Alt+Shift+ArrowLeft`            |
 | `window_maximize`               | `Alt+Shift+ArrowUp`              |
 | `window_restore`                | `Alt+Shift+ArrowDown`            |
-| `settings_open`                 | `Ctrl+,`                         |
 | `palette_open`                  | `Ctrl+Shift+P`                   |
 | `palette_chord`                 | `Ctrl+Shift+P`                   |
 | `help_toggle`                   | `Ctrl+Shift+/`                   |

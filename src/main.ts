@@ -22,7 +22,7 @@ import {
 import { showAlert } from "./app/dialog";
 import type { FindBarApi } from "./app/findBar";
 import { lazyWorkspaceSearch } from "./app/lazyWorkspaceSearch";
-import { type ShortcutEffect, shortcutRuns } from "./app/modalShortcuts";
+import { shortcutRuns } from "./app/modalShortcuts";
 import {
 	bindMouseCursorForceVisible,
 	createMouseCursorController,
@@ -35,13 +35,9 @@ import {
 	type OverlayHandle,
 	pushOverlay,
 } from "./app/overlayStack";
+import type { ParttyPrefs, WorkspaceOpenMode } from "./app/prefs";
 import { createProgressRing, updateProgressRing } from "./app/progressRing";
 import { initParttyScrollFade } from "./app/scrollChrome";
-import type {
-	ParttyPrefs,
-	SettingsPanelApi,
-	WorkspaceOpenMode,
-} from "./app/settingsPanel";
 import {
 	createTabCloseIcon,
 	initTabBar,
@@ -184,7 +180,6 @@ import {
 	tabRootPaneId,
 } from "./terminal/paneIds";
 import {
-	clearPaneLayout,
 	isLayoutValidForRoot,
 	type PersistedPaneLayout,
 	paneHostInitFromLayout,
@@ -205,6 +200,7 @@ import {
 	buildXtermThemeFromDocument,
 	buildXtermThemeFromPrefs,
 	ensureCustomThemesLoaded,
+	loadCustomThemesIntoCache,
 	normalizePaneThemePrefs,
 	type PaneThemePrefs,
 	parseProfileThemeRef,
@@ -253,11 +249,7 @@ import {
 	translatePasteText,
 	translatePathFromSource,
 } from "./util/paths";
-import {
-	DEFER_PTY_REINIT_KEY,
-	TABS_HIDDEN_KEY,
-	tabLayoutKey,
-} from "./util/storageKeys";
+import { TABS_HIDDEN_KEY, tabLayoutKey } from "./util/storageKeys";
 
 // Terminal color constants with fallbacks
 // CSS variables are read after DOM is ready in boot()
@@ -4082,8 +4074,7 @@ async function boot(): Promise<void> {
 			const mMoveTab = k.matchParam(e, "pane_move_to_tab");
 			if (mMoveTab) {
 				const t = e.target as HTMLElement | null;
-				if (t?.closest("#command-palette") || t?.closest("#settings-panel"))
-					return;
+				if (t?.closest("#command-palette")) return;
 				if (!consumeSinglePress(e)) return;
 				moveFocusedPaneToTabHotkeyIndex(
 					mMoveTab.param === 0 ? 9 : mMoveTab.param - 1,
@@ -4666,7 +4657,6 @@ async function boot(): Promise<void> {
 		);
 	}
 
-	const settingsPanelEl = document.getElementById("settings-panel");
 	const themeModalRoot = document.getElementById("theme-modal-root");
 	const commandIslandEl = document.getElementById("command-island");
 	const commandIsland: CommandIslandApi | undefined = commandIslandEl
@@ -4678,11 +4668,18 @@ async function boot(): Promise<void> {
 	let paneThemeRestore: { id: string; theme: PaneThemePrefs | null } | null =
 		null;
 
+	function previewAppTheme(prefs: UiThemePrefs): void {
+		currentUiPrefs = prefs;
+		applyUiTheme(prefs);
+		refreshAllTerminalThemes();
+	}
+
 	function resetThemeModalTarget(): void {
 		if (paneThemeRestore) {
 			applyPaneTheme(paneThemeRestore.id, paneThemeRestore.theme);
 			paneThemeRestore = null;
 		}
+		if (!themeTargetPaneId) previewAppTheme(pickUiPrefs(persisted.prefs));
 		themeTargetPaneId = null;
 		// The theme modal is the last surface in its flow; give focus back to
 		// the pane.
@@ -4695,21 +4692,12 @@ async function boot(): Promise<void> {
 					const { createThemeModal } = await import("./app/themeModal");
 					return createThemeModal(
 						themeModalRoot as HTMLElement,
-						(prefs, committed) => {
+						(prefs) => {
 							if (themeTargetPaneId) {
 								applyPaneTheme(themeTargetPaneId, prefs);
 								return;
 							}
-							if (committed) {
-								persisted.prefs = committed as unknown as Record<
-									string,
-									unknown
-								>;
-								applyRuntimeDisplayPrefs(committed);
-							}
-							currentUiPrefs = prefs;
-							applyUiTheme(prefs);
-							refreshAllTerminalThemes();
+							previewAppTheme(prefs);
 						},
 						resetThemeModalTarget,
 						commandIsland,
@@ -4892,7 +4880,9 @@ async function boot(): Promise<void> {
 		);
 		cursorFollowPaneFocusRef.v =
 			(saved as Partial<ParttyPrefs>).cursor_follow_pane_focus ?? true;
-		mouseHiddenRef.v = Boolean((saved as Partial<ParttyPrefs>).mouse_hidden);
+		if (saved.mouse_hidden !== previous.mouse_hidden) {
+			mouseHiddenRef.v = Boolean(saved.mouse_hidden);
+		}
 		mouseHideOnIdleRef.v = Boolean(
 			(saved as Partial<ParttyPrefs>).mouse_hide_on_idle,
 		);
@@ -4915,41 +4905,18 @@ async function boot(): Promise<void> {
 		const prevUi = pickUiPrefs(previous as unknown as Record<string, unknown>);
 		const nextUi = pickUiPrefs(saved as unknown as Record<string, unknown>);
 		if (uiPrefsChanged(prevUi, nextUi)) {
-			currentUiPrefs = nextUi;
-			applyUiTheme(nextUi);
-			refreshAllTerminalThemes();
+			if (prefsNeedCustomThemes(nextUi)) {
+				void loadCustomThemesIntoCache().then(() => {
+					previewAppTheme(currentUiPrefs);
+				});
+			}
+			previewAppTheme(nextUi);
 		}
 		if (saved.use_webgl !== previous.use_webgl) {
 			paneRenderers.shed();
 			if (!document.hidden) void mountVisibleRenderers();
 		}
 	}
-
-	const settingsLazy = lazyCell<SettingsPanelApi>();
-
-	const ensureSettingsPanel = (): Promise<SettingsPanelApi | null> =>
-		settingsPanelEl
-			? settingsLazy.ensure(async () => {
-					const { createSettingsPanel } = await import("./app/settingsPanel");
-					return createSettingsPanel(
-						settingsPanelEl,
-						(saved, previous) => {
-							applyRuntimePrefs(saved, previous);
-							if (
-								shellPrefKey(saved.shell) !== shellPrefKey(previous.shell) ||
-								(saved.initial_cwd ?? "").trim() !==
-									(previous.initial_cwd ?? "").trim()
-							) {
-								localStorage.setItem(DEFER_PTY_REINIT_KEY, "1");
-							}
-						},
-						// Restore pane focus when the settings modal closes (mirrors the
-						// tab-switch focus approach; settings never changes tabs/panes).
-						focusActiveTerminal,
-						commandIsland,
-					);
-				})
-			: Promise.resolve(null);
 
 	window.addEventListener(
 		"keydown",
@@ -4959,17 +4926,11 @@ async function boot(): Promise<void> {
 				"pane_float_toggle",
 				"pane_float_new",
 				"pane_float_follow",
-				"settings_open",
 				"pane_toggle_split_orientation",
 			);
 			if (!m) return;
 			const t = e.target as HTMLElement | null;
-			// A surface shortcut (Settings) must bypass the modal deep-focus
-			// guard so the palette/settings/help can be switched between without
-			// dismissing first; pane mutations stay suppressed behind a surface.
-			const effect: ShortcutEffect =
-				m === "settings_open" ? "surface" : "mutation";
-			if (!shortcutRuns(effect, t)) return;
+			if (!shortcutRuns("mutation", t)) return;
 			if (!consumeSinglePress(e)) return;
 			switch (m) {
 				case "pane_float_toggle":
@@ -4983,9 +4944,6 @@ async function boot(): Promise<void> {
 					break;
 				case "pane_toggle_split_orientation":
 					toggleFocusedSplitOrientation();
-					break;
-				case "settings_open":
-					runLazy(ensureSettingsPanel, (api) => api.open());
 					break;
 			}
 		},
@@ -5036,45 +4994,12 @@ async function boot(): Promise<void> {
 		true,
 	);
 
-	async function newTerminalSession(): Promise<void> {
-		const killIds = paneHost?.getLeafIdsInOrder() ?? [];
-		for (const pid of killIds) {
-			await invoke("pty_kill_pane", { paneId: pid }).catch(() => {});
-		}
-		liveCwd = null;
-		paneCwdHints.clear();
-		paneRemoteIsWindows.clear();
-		lastPtyDims.clear();
-		paneRenderers.shed();
-		scheduleReclaim();
-		const tabId = activeTabId;
-		disposeTabPaneHost(tabId);
-		clearPaneLayout();
-		const rid = tabRootPaneId(tabKeyForTabId(tabId));
-		paneHost = createTabPaneShellAndHost(tabId, {
-			initialTree: { kind: "leaf", id: rid },
-			initialFocusedId: rid,
-		});
-		for (const [id, shell] of tabPaneShells) {
-			shell.classList.toggle("term-tab-pane-shell--hidden", id !== tabId);
-		}
-		lastFocusedPaneId = rid;
-		await remountAuxiliaryForFocus(paneHost.getFocusedPaneId());
-		await ensurePtyForPane(rid);
-		// biome-ignore lint/security/noSecrets: Terminal status text with ANSI escapes, not a credential.
-		getFocusedTerm()?.writeln("\r\n\x1b[90m[new session]\x1b[0m\r\n");
-	}
-
 	const cpRoot = document.getElementById("command-palette");
 	const cpInput = document.getElementById(
 		"command-palette-input",
 	) as HTMLInputElement | null;
 	const cpList = document.getElementById("command-palette-list");
 	const helpPanelEl = document.getElementById("help-panel");
-	function shellPrefKey(s: string): string {
-		return s.trim().replace(/\\/g, "/").toLowerCase();
-	}
-
 	/** Apply live-updatable xterm.js options to every terminal — all tabs,
 	 *  tiled and floating (forEachPane, not leaf-order) — then force a layout
 	 *  pass so char-size changes (font size, line height, letter spacing) both
@@ -5316,16 +5241,8 @@ async function boot(): Promise<void> {
 		});
 	}
 
-	async function toggleMouseHidden(): Promise<void> {
+	function toggleMouseHidden(): void {
 		mouseHiddenRef.v = !mouseHiddenRef.v;
-		try {
-			const state = await invoke<{ prefs: ParttyPrefs }>("get_persisted_state");
-			const next = { ...state.prefs, mouse_hidden: mouseHiddenRef.v };
-			await invoke("set_prefs", { prefs: next });
-			persisted.prefs = next as unknown as Record<string, unknown>;
-		} catch (e) {
-			console.warn("toggleMouseHidden", e);
-		}
 		mouseCursorController?.sync();
 	}
 
@@ -5566,9 +5483,7 @@ async function boot(): Promise<void> {
 				id: "toggle-mouse-hidden",
 				label: mouseHiddenRef.v ? "Show cursor" : "Hide cursor",
 				keywords: "mouse pointer cursor hide show invisible os",
-				run: () => {
-					void toggleMouseHidden();
-				},
+				run: toggleMouseHidden,
 			},
 			{
 				id: "open-themes",
@@ -5610,13 +5525,6 @@ async function boot(): Promise<void> {
 				keywords: "search locate text scrollback query find",
 				hotkey: k.label("terminal_find"),
 				run: openFind,
-			},
-			{
-				id: "open-settings",
-				label: "Settings",
-				keywords: "preferences config options settings",
-				hotkey: k.label("settings_open"),
-				run: () => runLazy(ensureSettingsPanel, (api) => api.open()),
 			},
 			{
 				id: "paste",
@@ -5810,7 +5718,7 @@ async function boot(): Promise<void> {
 					onBeforeOpen: async () => {
 						closeHelpPanel();
 						// Don't block open on profile re-detection (shell/WSL probes).
-						// Cache from boot / settings save is enough; refresh in background.
+						// Use cached profiles while refreshing in the background.
 						profilesReady = refreshProfilesList();
 					},
 					onClosed: () => {
@@ -5841,7 +5749,6 @@ async function boot(): Promise<void> {
 		if (!helpPanelEl) return;
 		commandIsland?.present("help");
 		commandPalette?.close();
-		settingsLazy.get()?.close();
 		renderHelpShortcuts();
 		showSurface(helpPanelEl, "help-panel--hidden");
 		helpPanelEl.setAttribute("aria-hidden", "false");
@@ -6005,13 +5912,6 @@ async function boot(): Promise<void> {
 				(t.tagName === "INPUT" || t.tagName === "TEXTAREA")
 			)
 				return;
-			if (
-				t?.closest("#settings-panel") &&
-				(t.tagName === "INPUT" ||
-					t.tagName === "TEXTAREA" ||
-					t.tagName === "SELECT")
-			)
-				return;
 			if (!consumeSinglePress(e)) return;
 			if (action === "notification_focus") notifications.acknowledgeLatest();
 			else if (action === "notification_dismiss") notifications.dismissLatest();
@@ -6068,13 +5968,6 @@ async function boot(): Promise<void> {
 				)
 					return;
 				if (
-					t?.closest("#settings-panel") &&
-					(t.tagName === "INPUT" ||
-						t.tagName === "TEXTAREA" ||
-						t.tagName === "SELECT")
-				)
-					return;
-				if (
 					t?.closest(".partty-dialog-input") ||
 					t?.closest(".partty-dialog-panel")
 				)
@@ -6125,10 +6018,6 @@ async function boot(): Promise<void> {
 		summonInProgress = true;
 		summonPreparedByDefer = false;
 		try {
-			if (localStorage.getItem(DEFER_PTY_REINIT_KEY) === "1") {
-				localStorage.removeItem(DEFER_PTY_REINIT_KEY);
-				await newTerminalSession();
-			}
 			scheduleResizeImmediate();
 			await waitAnimationFrames(2);
 

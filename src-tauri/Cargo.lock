@@ -2508,8 +2508,10 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-global-shortcut",
  "tauri-plugin-single-instance",
+ "tempfile",
  "tokio",
  "toml",
+ "toml_edit",
  "webview2-com",
  "windows-core",
  "windows-sys 0.61.2",
@@ -3835,6 +3837,7 @@ dependencies = [
  "indexmap 2.14.2",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow",
 ]
 

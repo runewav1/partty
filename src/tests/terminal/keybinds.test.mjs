@@ -75,12 +75,12 @@ test("loading, remapping, clearing, and resetting a shortcut keep labels and inp
 });
 
 test("native unbinds leave actions missing rather than restoring their defaults", async () => {
-	const { api } = await bindings({ settings_open: "Ctrl+," });
+	const { api } = await bindings({ terminal_find: "Ctrl+," });
 	assert.equal(api.all().palette_open, undefined);
 	assert.equal(api.match(defaultPaletteKey, "palette_open"), null);
 	assert.equal(
-		api.match(key(",", { ctrlKey: true }), "settings_open"),
-		"settings_open",
+		api.match(key(",", { ctrlKey: true }), "terminal_find"),
+		"terminal_find",
 	);
 });
 

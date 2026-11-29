@@ -206,7 +206,6 @@ export const DEFAULT_BINDS: Record<string, string> = {
 	window_maximize: "Alt+Shift+ArrowUp",
 	// biome-ignore lint/security/noSecrets: keybind literal, not a secret
 	window_restore: "Alt+Shift+ArrowDown",
-	settings_open: "Ctrl+,",
 	// biome-ignore lint/security/noSecrets: keybind literal, not a secret
 	palette_open: "Ctrl+Shift+P",
 	// biome-ignore lint/security/noSecrets: keybind literal, not a secret

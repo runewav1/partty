@@ -19,7 +19,6 @@ import { hideSurface, showSurface } from "./../util/motion";
 import type { CommandIslandApi } from "./commandIsland";
 import { mouseCursorForceVisible } from "./mouseCursor";
 import { type OverlayHandle, pushOverlay } from "./overlayStack";
-import type { ParttyPrefs } from "./settingsPanel";
 
 type Persisted = { prefs: Record<string, unknown> };
 
@@ -45,7 +44,7 @@ type FlatThemeRow = LexicalSearchItem & {
 
 export function createThemeModal(
 	root: HTMLElement,
-	onPreview: (prefs: UiThemePrefs, committedPrefs?: ParttyPrefs) => void,
+	onPreview: (prefs: UiThemePrefs) => void,
 	onClosed?: () => void,
 	island?: CommandIslandApi,
 ): ThemeModalApi {
@@ -199,19 +198,8 @@ export function createThemeModal(
 		active?.scrollIntoView({ block: "nearest" });
 	}
 
-	async function saveAppTheme(
-		picked: UiThemePrefs,
-		previous?: Persisted,
-	): Promise<void> {
-		const data = previous ?? (await invoke<Persisted>("get_persisted_state"));
-		const next = {
-			...data.prefs,
-			...resolveThemeOption(picked).prefs,
-			ui_theme: picked.ui_theme,
-			ui_theme_variant: picked.ui_theme_variant,
-		} as ParttyPrefs;
-		await invoke("set_prefs", { prefs: next });
-		onPreview(pickUiPrefs(next as unknown as Record<string, unknown>), next);
+	async function saveAppTheme(active: string, variant: string): Promise<void> {
+		await invoke("set_app_theme", { active, variant });
 	}
 
 	async function cycleFamily(): Promise<void> {
@@ -227,14 +215,7 @@ export function createThemeModal(
 				theme.variantId === active.variantId,
 		);
 		const next = family[(index + 1) % family.length];
-		await saveAppTheme(
-			{
-				...current,
-				ui_theme: next.themeId,
-				ui_theme_variant: next.variantId,
-			},
-			data,
-		);
+		await saveAppTheme(next.themeId, next.variantId);
 	}
 
 	async function commitAt(i: number): Promise<void> {
@@ -254,7 +235,7 @@ export function createThemeModal(
 				close();
 				return;
 			}
-			await saveAppTheme(picked);
+			await saveAppTheme(picked.ui_theme, picked.ui_theme_variant);
 			initial = null;
 			close();
 		} catch (e) {

@@ -407,7 +407,7 @@ pub fn ensure_seeded_profiles() -> Result<(), String> {
 }
 
 /// Merge freshly detected shells/distros into the list even if a write failed,
-/// so the palette stays in sync with Settings / Windows Terminal discovery.
+/// so the palette stays in sync with Windows Terminal discovery.
 fn merge_detected_ephemeral(mut profiles: Vec<ConnectionProfile>) -> Vec<ConnectionProfile> {
     let existing: std::collections::HashSet<String> =
         profiles.iter().map(|p| p.id.to_ascii_lowercase()).collect();

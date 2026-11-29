@@ -1,7 +1,7 @@
 /**
  * Regression tests for the shared lexical matcher (src/util/lexicalSearch.ts).
  *
- * The matcher backs the command palette, theme picker, settings search and the
+ * The matcher backs the command palette, theme picker and the
  * profile/workspace pickers. These tests pin its semantics: whitespace
  * tokenization, multi-token AND, substring/token-prefix matching, and the
  * ranking tie-breaks. They are the safety net for the palette's filtering/order

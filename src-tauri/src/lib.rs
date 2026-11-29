@@ -564,17 +564,12 @@ fn register_main_window_events(handle: &AppHandle, win: &tauri::WebviewWindow) {
     });
 }
 
-/// Block every WebView2 permission prompt: auto-allow the Local Font Access
-/// permission (used by the settings font picker's `queryLocalFonts()`) and
-/// deny every other kind. Add further per-kind grants here as needed.
+/// Block WebView2 permission prompts.
 #[cfg(windows)]
 fn attach_permission_handler(win: &tauri::WebviewWindow) {
     let _ = win.with_webview(|webview| {
         use webview2_com::{
-            Microsoft::Web::WebView2::Win32::{
-                COREWEBVIEW2_PERMISSION_KIND, COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS,
-                COREWEBVIEW2_PERMISSION_STATE_ALLOW, COREWEBVIEW2_PERMISSION_STATE_DENY,
-            },
+            Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PERMISSION_STATE_DENY,
             PermissionRequestedEventHandler,
         };
         let controller = webview.controller();
@@ -582,14 +577,7 @@ fn attach_permission_handler(win: &tauri::WebviewWindow) {
             let handler = unsafe {
                 PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
                     if let Some(args) = args {
-                        let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
-                        args.PermissionKind(&mut kind)?;
-                        let state = if kind == COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS {
-                            COREWEBVIEW2_PERMISSION_STATE_ALLOW
-                        } else {
-                            COREWEBVIEW2_PERMISSION_STATE_DENY
-                        };
-                        args.SetState(state)?;
+                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
                     }
                     Ok(())
                 }))
@@ -1014,23 +1002,22 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<profiles::ProfileDto>
 }
 
 #[tauri::command]
-fn set_prefs(app: AppHandle, state: State<'_, AppState>, prefs: Prefs) -> Result<(), String> {
-    let source = prefs::save_prefs(&prefs)?;
-    state.config.lock().record_save(source);
-    apply_prefs(&app, &state, prefs, false);
+fn set_app_theme(app: AppHandle, active: String, variant: String) -> Result<(), String> {
+    let path = prefs::config_toml_path().ok_or("could not resolve config.toml")?;
+    let prefs = theme::save_selection(&path, &active, &variant)?;
+    let state = app.state::<AppState>();
     set_config_diagnostic(&app, &state, None);
+    apply_prefs(&app, &state, theme::apply_app_theme(prefs));
     Ok(())
 }
 
-fn apply_prefs(app: &AppHandle, state: &AppState, prefs: Prefs, from_file: bool) {
+fn apply_prefs(app: &AppHandle, state: &AppState, prefs: Prefs) {
     let prev = {
         let mut active = state.persisted.lock();
-        if from_file {
-            if active.prefs == prefs {
-                return;
-            }
-            active.config_revision += 1;
+        if active.prefs == prefs {
+            return;
         }
+        active.config_revision += 1;
         std::mem::replace(&mut active.prefs, prefs.clone())
     };
     // Dev-only: re-register the window toggle global shortcut when the dev
@@ -1062,9 +1049,7 @@ fn apply_prefs(app: &AppHandle, state: &AppState, prefs: Prefs, from_file: bool)
         }
     }
     refresh_window_effects(app);
-    if from_file {
-        let _ = app.emit("config-reloaded", ());
-    }
+    let _ = app.emit("config-reloaded", ());
 }
 
 fn reload_config(app: &AppHandle, path: &std::path::Path) {
@@ -1077,7 +1062,7 @@ fn reload_config(app: &AppHandle, path: &std::path::Path) {
         Ok(ConfigRead::Missing) => set_config_diagnostic(app, &state, None),
         Ok(ConfigRead::Loaded(prefs)) => {
             set_config_diagnostic(app, &state, None);
-            apply_prefs(app, &state, *prefs, true);
+            apply_prefs(app, &state, theme::apply_app_theme(*prefs));
         }
         Err(diagnostic) => set_config_diagnostic(app, &state, Some(diagnostic)),
     }
@@ -1126,7 +1111,9 @@ pub fn run() {
     };
     if let Some(path) = &config_path {
         match config.reload(path) {
-            Ok(conf_reload::ConfigRead::Loaded(prefs)) => loaded.prefs = *prefs,
+            Ok(conf_reload::ConfigRead::Loaded(prefs)) => {
+                loaded.prefs = theme::apply_app_theme(*prefs);
+            }
             Ok(_) => {}
             Err(diagnostic) => loaded.config_diagnostic = Some(diagnostic),
         }
@@ -1212,7 +1199,7 @@ pub fn run() {
             list_profiles,
             workspaces::list_workspaces,
             workspaces::read_workspace,
-            set_prefs,
+            set_app_theme,
             toggle_overlay,
             webview_boot_complete,
             commit_show_window,
@@ -1254,7 +1241,7 @@ pub fn run() {
                 match conf_reload::watch(path.clone(), move || {
                     let app = reload_app.clone();
                     let path = reload_path.clone();
-                    // Serialize apply with Settings writes on the main thread.
+                    // Serialize reloads with theme selections on the main thread.
                     let _ = reload_app.run_on_main_thread(move || reload_config(&app, &path));
                 }) {
                     Ok(watcher) => {
