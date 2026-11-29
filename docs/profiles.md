@@ -178,7 +178,7 @@ ssh_args = ["-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"]
 integration = true
 ```
 
-`ssh_ip` is optional and display-only. The `:` workspace search shows the SSH
+`ssh_ip` is optional and display-only. The `@` workspace search shows the SSH
 user, host, and IP when configured, or the profile name if no target details
 are present. It does not resolve hostnames or change the connection target.
 

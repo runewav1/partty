@@ -46,7 +46,7 @@ const tabs = [
 	},
 ];
 
-test("leading-colon queries load search on demand and only the active query refreshes", async () => {
+test("workspace queries load search on demand and only the active query refreshes", async () => {
 	let nextFrame = 0;
 	const frames = new Map();
 	const loader = createVmLoader({
@@ -63,12 +63,12 @@ test("leading-colon queries load search on demand and only the active query refr
 	const { lazyWorkspaceSearch, workspaceSearchQuery } = await loader.api(
 		"app/lazyWorkspaceSearch.ts",
 	);
-	assert.equal(workspaceSearchQuery("  :"), "");
-	assert.equal(workspaceSearchQuery(" :deploy build "), "deploy build");
-	assert.equal(workspaceSearchQuery(": deploy@host"), "deploy@host");
-	assert.equal(workspaceSearchQuery("@"), undefined);
-	assert.equal(workspaceSearchQuery("@profile:float"), undefined);
-	assert.equal(workspaceSearchQuery("deploy:build"), undefined);
+	assert.equal(workspaceSearchQuery("  @"), "");
+	assert.equal(workspaceSearchQuery(" @deploy build "), "deploy build");
+	assert.equal(workspaceSearchQuery("@ deploy@host"), "deploy@host");
+	assert.equal(workspaceSearchQuery(":"), undefined);
+	assert.equal(workspaceSearchQuery(":effect"), undefined);
+	assert.equal(workspaceSearchQuery("deploy@host"), undefined);
 
 	const pane = { ...tabs[0].panes[0], sessionId: "shell" };
 	const line = { translateToString: () => "new prompt" };
@@ -82,15 +82,15 @@ test("leading-colon queries load search on demand and only the active query refr
 		terminal: (id) => (id === "shell" ? term : undefined),
 	});
 	assert.equal(search.filter("regular", 100, assert.fail, true), undefined);
-	assert.equal(search.filter(":", 100, assert.fail, false), undefined);
+	assert.equal(search.filter("@", 100, assert.fail, false), undefined);
 	assert.equal(search.scanning, false);
 
 	let staleRefreshes = 0;
-	search.filter(':"old prompt"', 100, () => staleRefreshes++, true);
+	search.filter('@"old prompt"', 100, () => staleRefreshes++, true);
 	assert.equal(search.emptyText, "Loading workspace search…");
 	search.clear();
 	const loaded = Promise.withResolvers();
-	const query = ':"new prompt"';
+	const query = '@"new prompt"';
 	search.filter(query, 100, loaded.resolve, true);
 	await loaded.promise;
 	assert.equal(staleRefreshes, 0);
@@ -99,7 +99,7 @@ test("leading-colon queries load search on demand and only the active query refr
 	const refresh = () => {
 		results = search.filter(query, 100, refresh, true);
 	};
-	search.filter(':"old prompt"', 100, () => staleRefreshes++, true);
+	search.filter('@"old prompt"', 100, () => staleRefreshes++, true);
 	search.filter(query, 100, refresh, true);
 	assert.equal(frames.size, 1, "changing the query cancels the previous scan");
 	for (const [id, step] of frames) {
@@ -108,7 +108,7 @@ test("leading-colon queries load search on demand and only the active query refr
 	}
 	assert.equal(staleRefreshes, 0);
 	assert.ok(results.some((row) => row.labelHtml?.includes("new prompt")));
-	search.filter(':"third prompt"', 100, assert.fail, true);
+	search.filter('@"third prompt"', 100, assert.fail, true);
 	assert.equal(frames.size, 1);
 	search.clear();
 	assert.equal(search.scanning, false);

@@ -4,7 +4,7 @@ type Search = ReturnType<typeof createWorkspaceSearch>;
 
 export function workspaceSearchQuery(raw: string): string | undefined {
 	const query = raw.trimStart();
-	return query.startsWith(":") ? query.slice(1).trim() : undefined;
+	return query.startsWith("@") ? query.slice(1).trim() : undefined;
 }
 
 export function lazyWorkspaceSearch(
