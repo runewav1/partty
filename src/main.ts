@@ -1206,36 +1206,41 @@ async function boot(): Promise<void> {
 		raw: string,
 		ev: MouseEvent,
 	): boolean => {
-		const editor = editorConfigRef.v;
-		if (!editor.command) return false;
-		const cwd = paneEffectiveCwd(paneId);
+		if (!editorConfigRef.v.command) return false;
 		ev.preventDefault();
+		paneHost?.setFocusedPaneId(paneId);
+		openEditorForPath(
+			raw,
+			pathStyleForPaneId(paneId),
+			paneEffectiveCwd(paneId),
+		);
+		return true;
+	};
 
+	function openEditorForPath(
+		raw: string,
+		sourceStyle: PathStyle,
+		cwd: string | null,
+	): void {
+		const editor = editorConfigRef.v;
 		const profileId = resolveDefaultProfileId(
 			editor.profile || profileBehaviorRef.v.default_profile_id,
 			profilesList,
 		);
-		paneHost?.setFocusedPaneId(paneId);
 		const newId = splitFocusedWithCwd(editor.splitType, profileId);
-		if (!newId) return true;
+		if (!newId) return;
 		const targetStyle = pathStyleForPaneId(newId);
 		const target = quotePath(
-			translatePathFromSource(
-				raw,
-				targetStyle,
-				cwd,
-				pathStyleForPaneId(paneId),
-			),
+			translatePathFromSource(raw, targetStyle, cwd, sourceStyle),
 			targetStyle,
 		);
 		// Run at shell startup (spawn-time startup command) instead of typing it
 		// in after the prompt — the editor pane opens straight into the editor.
 		pendingPaneSpawnStartup.set(
 			newId,
-			editor.command.replace("~path~", target),
+			editor.command.replace("~path~", () => target),
 		);
-		return true;
-	};
+	}
 
 	const tooltips = createTooltipController(() => disableTooltipsRef.v);
 	tooltips.ensureObserver();
@@ -5266,6 +5271,11 @@ async function boot(): Promise<void> {
 		);
 		dismissConfigDiagnostic = notifications.show({
 			bodyHtml: `<strong class="config-diagnostic-title">Parse error encountered @config</strong><pre class="config-diagnostic-details">${message}</pre>`,
+			onAcknowledge: () => {
+				if (editorConfigRef.v.command.includes("~path~")) {
+					openEditorForPath(diagnostic.path, "windows", null);
+				}
+			},
 		});
 	}
 
@@ -5301,7 +5311,7 @@ async function boot(): Promise<void> {
 			bodyHtml: `<span class="proc-toast-cmd">${escapeHtml(shortCmd)}</span> \u00b7 ${durStr} \u00b7 <span class="proc-toast-pane">${escapeHtml(shortPaneName)}</span> <span class="proc-toast-cwd">${escapeHtml(shortCwd)}</span>`,
 			durationMs: processNotificationShowForRef.v,
 			transparent: processNotificationTransparentRef.v,
-			actionLabel: "Go to pane",
+			clickLabel: "Go to pane",
 			onAcknowledge: () => navigateToPane(paneId),
 		});
 	}
@@ -5730,7 +5740,15 @@ async function boot(): Promise<void> {
 			},
 			{
 				hotkey: k.label("notification_focus"),
-				label: "Go to finished process",
+				label: "Acknowledge latest notification",
+			},
+			{
+				hotkey: k.label("notification_dismiss"),
+				label: "Dismiss latest notification",
+			},
+			{
+				hotkey: k.label("notification_clear"),
+				label: "Clear all notifications",
 			},
 			{ hotkey: k.label("terminal_newline"), label: "Insert newline" },
 			...[
@@ -5975,7 +5993,12 @@ async function boot(): Promise<void> {
 	window.addEventListener(
 		"keydown",
 		(e) => {
-			if (!k.match(e, "notification_focus")) return;
+			if (!notifications.hasPending) return;
+			const action =
+				k.match(e, "notification_focus") ??
+				k.match(e, "notification_dismiss") ??
+				k.match(e, "notification_clear");
+			if (!action) return;
 			const t = e.target as HTMLElement | null;
 			if (
 				t?.closest("#command-palette") &&
@@ -5989,11 +6012,10 @@ async function boot(): Promise<void> {
 					t.tagName === "SELECT")
 			)
 				return;
-			// Only consume the chord while a navigable toast is actually visible;
-			// otherwise let the terminal receive Ctrl+N (e.g. next-history in readline).
-			if (!notifications.acknowledgeLatest(e.repeat)) return;
-			e.preventDefault();
-			e.stopPropagation();
+			if (!consumeSinglePress(e)) return;
+			if (action === "notification_focus") notifications.acknowledgeLatest();
+			else if (action === "notification_dismiss") notifications.dismissLatest();
+			else notifications.clear();
 		},
 		true,
 	);

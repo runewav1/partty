@@ -62,7 +62,9 @@ All configurable actions and their defaults:
 | `palette_chord`                 | `Ctrl+Shift+P`                   |
 | `help_toggle`                   | `Ctrl+Shift+/`                   |
 | `terminal_find`                 | `Ctrl+Shift+F`                   |
-| `notification_focus`            | `Ctrl+N`                         |
+| `notification_focus`            | `Ctrl+Shift+N`                   |
+| `notification_dismiss`          | `Ctrl+N`                         |
+| `notification_clear`            | `Ctrl+Alt+N`                     |
 | `terminal_newline`              | `Shift+Enter`                    |
 | `terminal_copy`                 | `Ctrl+C`                         |
 | `terminal_paste`                | `Ctrl+V`                         |
@@ -77,6 +79,12 @@ All configurable actions and their defaults:
 > Both use the same configured `font.zoom_step` increment (default `0.25`), and
 > every pane clamps to 6–32 px independently so differing font sizes keep their
 > differences.
+
+`notification_focus` acknowledges the newest notification: it focuses the
+finished command's pane or opens `config.toml` using `[editor].command`. If
+the editor command has no `~path~` placeholder, the config notification is
+simply dismissed. `notification_dismiss` removes the newest notification
+without running its action, and `notification_clear` removes the entire stack.
 
 ## `unbind`
 

@@ -4,19 +4,22 @@ type NotificationOptions = {
 	bodyHtml: string;
 	durationMs?: number;
 	transparent?: boolean;
-	actionLabel?: string;
+	clickLabel?: string;
 	onAcknowledge?: () => void;
 };
 
 export function createNotificationStack(container: HTMLElement) {
-	const pending: { acknowledge?: () => void }[] = [];
+	const pending: { dismiss: () => boolean; acknowledge: () => void }[] = [];
 
 	return {
+		get hasPending(): boolean {
+			return pending.length > 0;
+		},
+
 		show(options: NotificationOptions): () => void {
 			const toast = document.createElement("div");
 			toast.className = "notification";
 			if (options.transparent) toast.classList.add("notification--transparent");
-			if (options.actionLabel) toast.title = options.actionLabel;
 			toast.innerHTML = options.bodyHtml;
 
 			const dismiss = () => {
@@ -28,32 +31,36 @@ export function createNotificationStack(container: HTMLElement) {
 				animateClass(toast, "notification--leaving", () => toast.remove());
 				return true;
 			};
-			const action = options.onAcknowledge;
 			const entry = {
-				acknowledge: action
-					? () => {
-							if (dismiss()) action();
-						}
-					: undefined,
+				dismiss,
+				acknowledge: () => {
+					if (dismiss()) options.onAcknowledge?.();
+				},
 			};
 			const timer =
 				options.durationMs === undefined
 					? undefined
 					: window.setTimeout(dismiss, options.durationMs);
 
-			if (entry.acknowledge) toast.addEventListener("click", entry.acknowledge);
+			if (options.clickLabel) {
+				toast.title = options.clickLabel;
+				toast.addEventListener("click", entry.acknowledge);
+			}
 			pending.push(entry);
 			container.prepend(toast);
 			return dismiss;
 		},
 
-		acknowledgeLatest(repeat: boolean): boolean {
-			const acknowledge = pending.findLast(
-				(entry) => entry.acknowledge,
-			)?.acknowledge;
-			if (!acknowledge) return false;
-			if (!repeat) acknowledge();
-			return true;
+		acknowledgeLatest(): void {
+			pending.at(-1)?.acknowledge();
+		},
+
+		dismissLatest(): void {
+			pending.at(-1)?.dismiss();
+		},
+
+		clear(): void {
+			for (const entry of pending.slice()) entry.dismiss();
 		},
 	};
 }

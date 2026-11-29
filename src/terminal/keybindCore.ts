@@ -215,7 +215,10 @@ export const DEFAULT_BINDS: Record<string, string> = {
 	theme_family_cycle: "Alt+T",
 	// biome-ignore lint/security/noSecrets: keybind literal, not a secret
 	terminal_find: "Ctrl+Shift+F",
-	notification_focus: "Ctrl+N",
+	// biome-ignore lint/security/noSecrets: keybind literal, not a secret
+	notification_focus: "Ctrl+Shift+N",
+	notification_dismiss: "Ctrl+N",
+	notification_clear: "Ctrl+Alt+N",
 
 	terminal_newline: "Shift+Enter",
 	terminal_copy: "Ctrl+C",

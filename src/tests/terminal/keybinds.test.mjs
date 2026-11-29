@@ -123,7 +123,10 @@ test("default matching stays exact and leaves keyboard and wheel event handling 
 		"help_toggle",
 	);
 	assert.equal(
-		api.match(key("n", { ctrlKey: true }), "notification_focus"),
+		api.match(
+			key("N", { ctrlKey: true, shiftKey: true }),
+			"notification_focus",
+		),
 		"notification_focus",
 	);
 	assert.equal(
