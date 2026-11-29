@@ -29,6 +29,7 @@ import {
 	type MouseCursorController,
 	mouseCursorForceVisible,
 } from "./app/mouseCursor";
+import { createNotificationStack } from "./app/notificationStack";
 import {
 	hasOpenOverlay,
 	type OverlayHandle,
@@ -5237,13 +5238,9 @@ async function boot(): Promise<void> {
 		terminal: (id) => paneBySessionId.get(id)?.term,
 	});
 
-	let processToastTimer = 0;
-	const processToast = document.getElementById(
-		"proc-toast",
-	) as HTMLElement | null;
-
-	type NotificationButton = { label: string; run: () => void };
-	let processToastButtons: NotificationButton[] = [];
+	const notifications = createNotificationStack(
+		document.getElementById("notification-stack")!,
+	);
 
 	function navigateToPane(paneId: string): void {
 		for (const [tabId, host] of tabPaneHosts) {
@@ -5255,42 +5252,6 @@ async function boot(): Promise<void> {
 		}
 	}
 
-	/** Jump to the pane of the currently visible completion toast. */
-	function focusNotificationPane(repeat = false): boolean {
-		if (!processToast) return false;
-		if (processToast.classList.contains("proc-toast--hidden")) return false;
-		const paneId = processToast.dataset.paneId;
-		if (!paneId) return false;
-		if (!repeat) {
-			navigateToPane(paneId);
-			processToast.classList.add("proc-toast--hidden");
-		}
-		return true;
-	}
-
-	function showProcessToast(
-		bodyHtml: string,
-		paneId: string,
-		buttons: NotificationButton[] = [],
-	): void {
-		if (!processToast) return;
-		processToast.dataset.paneId = paneId;
-		processToastButtons = buttons;
-		processToast.classList.toggle("proc-toast--nav", paneId !== "");
-		processToast.title = paneId ? "Go to pane" : "";
-		processToast.innerHTML = `${bodyHtml}${buttons
-			.map(
-				(b, i) =>
-					`<button class="proc-toast-btn" data-index="${i}">${escapeHtml(b.label)}</button>`,
-			)
-			.join("")}`;
-		processToast.classList.remove("proc-toast--hidden");
-		if (processToastTimer) clearTimeout(processToastTimer);
-		processToastTimer = window.setTimeout(() => {
-			processToast.classList.add("proc-toast--hidden");
-		}, processNotificationShowForRef.v);
-	}
-
 	function showProcessNotification(
 		command: string,
 		paneName: string,
@@ -5299,11 +5260,6 @@ async function boot(): Promise<void> {
 		paneId: string,
 		endedAt = Date.now(),
 	): void {
-		if (!processToast) return;
-		processToast.classList.toggle(
-			"proc-toast--transparent",
-			processNotificationTransparentRef.v,
-		);
 		const shortCmd = truncateEnd(command, NOTIF_COMMAND_MAX);
 		const shortPaneName = truncateEnd(paneName, NOTIF_PANE_MAX);
 		const shortCwd = truncatePathTail(cwd, NOTIF_CWD_MAX);
@@ -5314,33 +5270,14 @@ async function boot(): Promise<void> {
 		} else {
 			durStr = ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
 		}
-		showProcessToast(
-			`<span class="proc-toast-cmd">${escapeHtml(shortCmd)}</span> \u00b7 ${durStr} \u00b7 <span class="proc-toast-pane">${escapeHtml(shortPaneName)}</span> <span class="proc-toast-cwd">${escapeHtml(shortCwd)}</span>`,
-			paneId,
-		);
+		notifications.show({
+			bodyHtml: `<span class="proc-toast-cmd">${escapeHtml(shortCmd)}</span> \u00b7 ${durStr} \u00b7 <span class="proc-toast-pane">${escapeHtml(shortPaneName)}</span> <span class="proc-toast-cwd">${escapeHtml(shortCwd)}</span>`,
+			durationMs: processNotificationShowForRef.v,
+			transparent: processNotificationTransparentRef.v,
+			actionLabel: "Go to pane",
+			onAcknowledge: () => navigateToPane(paneId),
+		});
 	}
-
-	processToast?.addEventListener("click", (e) => {
-		const btn = (e.target as HTMLElement).closest(".proc-toast-btn");
-		if (btn) {
-			const effect =
-				processToastButtons[Number((btn as HTMLElement).dataset.index)]?.run;
-			if (effect) {
-				try {
-					effect();
-				} catch {
-					/* ignore */
-				}
-			}
-			processToast.classList.add("proc-toast--hidden");
-			return;
-		}
-		const paneId = processToast.dataset.paneId;
-		if (paneId) {
-			navigateToPane(paneId);
-			processToast.classList.add("proc-toast--hidden");
-		}
-	});
 
 	async function toggleMouseHidden(): Promise<void> {
 		mouseHiddenRef.v = !mouseHiddenRef.v;
@@ -6027,7 +5964,7 @@ async function boot(): Promise<void> {
 				return;
 			// Only consume the chord while a navigable toast is actually visible;
 			// otherwise let the terminal receive Ctrl+N (e.g. next-history in readline).
-			if (!focusNotificationPane(e.repeat)) return;
+			if (!notifications.acknowledgeLatest(e.repeat)) return;
 			e.preventDefault();
 			e.stopPropagation();
 		},

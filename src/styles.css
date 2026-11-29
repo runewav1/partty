@@ -2691,13 +2691,26 @@ html.tabs-hidden #main-workspace {
 	filter: brightness(1.06);
 }
 
-/* ── Process completion notification toast ── */
-.proc-toast {
+/* ── Notification stack ── */
+.notification-stack {
 	position: fixed;
-	bottom: 12px;
-	right: 12px;
+	bottom: 0;
+	right: 0;
 	z-index: var(--layer-toast);
-	max-width: 400px;
+	display: flex;
+	flex-direction: column-reverse;
+	align-items: flex-end;
+	gap: 6px;
+	max-width: 100%;
+	max-height: 100%;
+	padding: 12px;
+	overflow: auto;
+	pointer-events: none;
+}
+
+.notification {
+	flex: none;
+	max-width: min(400px, 100%);
 	padding: 6px 10px;
 	border-radius: 6px;
 	background: color-mix(in srgb, var(--term-bg) 92%, var(--ui-chrome-fg) 8%);
@@ -2706,22 +2719,25 @@ html.tabs-hidden #main-workspace {
 	font-size: 11px;
 	line-height: 1.35;
 	color: var(--ui-chrome-fg);
-	transition: opacity var(--motion-medium) var(--motion-ease-out);
-	opacity: 1;
+	overflow-wrap: anywhere;
+	pointer-events: auto;
+	cursor: pointer;
 }
 
-.proc-toast--transparent {
+.notification--transparent {
 	background: color-mix(in srgb, var(--term-bg) 68%, transparent);
 	backdrop-filter: blur(6px) saturate(120%);
 }
 
-.proc-toast--hidden {
-	opacity: 0;
-	pointer-events: none;
+.notification--leaving {
+	animation: notification-fade-out var(--motion-medium) var(--motion-ease-out)
+		forwards;
 }
 
-.proc-toast--nav {
-	cursor: pointer;
+@keyframes notification-fade-out {
+	to {
+		opacity: 0;
+	}
 }
 
 .proc-toast-cmd {
@@ -2736,21 +2752,4 @@ html.tabs-hidden #main-workspace {
 
 .proc-toast-cwd {
 	color: var(--ui-chrome-muted);
-}
-
-.proc-toast-btn {
-	background: none;
-	border: 1px solid var(--input-border);
-	border-radius: 3px;
-	color: var(--accent-primary);
-	cursor: pointer;
-	font-size: 10px;
-	line-height: 1;
-	margin-left: 4px;
-	padding: 1px 5px;
-	transition: background var(--motion-fast) var(--motion-ease-out);
-}
-.proc-toast-btn:hover {
-	background: var(--hover-overlay);
-	border-color: var(--accent-primary);
 }
