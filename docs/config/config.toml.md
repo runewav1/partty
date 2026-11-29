@@ -22,6 +22,11 @@ paths and numbers, the suggestions show examples; you can enter any valid
 value. Set tables with TOML inline table syntax, for example
 `:profiles.selection_aliases { a = "local-default" }`.
 
+`:theme.active` shows the theme switcher's installed themes, variants, and
+color swatches. Highlight a theme to preview it; selecting it changes the
+session only. You can also enter a selection such as
+`:theme.active "custom:catppuccin/mocha"`.
+
 - `:effect "off"` changes the window effect to `"off"`, `"transparent"`, or
   `"acrylic"`.
 - `:blink false` turns cursor blinking off. Use `true` to turn it back on.

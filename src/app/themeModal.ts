@@ -6,8 +6,8 @@ import {
 	loadCustomThemesIntoCache,
 	pickUiPrefs,
 	resolveThemeOption,
-	themeCssVarsForPrefs,
 	themeFamilyOptions,
+	themeSwatchColors,
 	type UiThemePrefs,
 } from "./../terminal/uiTheme";
 import {
@@ -19,6 +19,7 @@ import { hideSurface, showSurface } from "./../util/motion";
 import type { CommandIslandApi } from "./commandIsland";
 import { mouseCursorForceVisible } from "./mouseCursor";
 import { type OverlayHandle, pushOverlay } from "./overlayStack";
+import { createThemeSwatches } from "./themeSwatches";
 
 type Persisted = { prefs: Record<string, unknown> };
 
@@ -75,34 +76,18 @@ export function createThemeModal(
 			li.className = "theme-modal-item";
 			li.dataset.index = String(i);
 
-			const vars = themeCssVarsForPrefs({
+			const paletteColors = themeSwatchColors({
 				ui_theme: row.themeId,
 				ui_theme_variant: row.variantId,
 			});
-			const paletteColors = [
-				vars["--term-bg"] ?? "",
-				vars["--term-fg"] ?? "",
-				vars["--accent-primary"] ?? "",
-				vars["--term-cursor"] ?? "",
-				vars["--term-selection-bg"] ?? "",
-			].filter(Boolean);
 
 			const label = document.createElement("span");
 			label.className = "theme-modal-item-label";
 			label.textContent = row.label;
 			li.appendChild(label);
 
-			if (paletteColors.length > 0) {
-				const palette = document.createElement("span");
-				palette.className = "theme-modal-palette";
-				for (const color of paletteColors) {
-					const swatch = document.createElement("span");
-					swatch.className = "theme-modal-swatch";
-					swatch.style.backgroundColor = color;
-					palette.appendChild(swatch);
-				}
-				li.appendChild(palette);
-			}
+			if (paletteColors.length > 0)
+				li.appendChild(createThemeSwatches(paletteColors));
 
 			li.addEventListener("mouseenter", () => {
 				selectedFlat = i;

@@ -205,6 +205,22 @@ pub fn read_theme(name: String) -> Result<ThemeInfo, String> {
     resolve_theme_info(&name, theme)
 }
 
+/// Action mode can pick a theme and variant together without changing the
+/// separate `active` and `variant` keys used by config.toml.
+pub fn resolve_action_selection(selection: &str) -> Result<(String, String), String> {
+    if selection == ConfigToml::default().theme.active {
+        return Ok((selection.to_owned(), "default".into()));
+    }
+    let slug = selection.strip_prefix("custom:").unwrap_or(selection);
+    let (name, variant) = slug.split_once('/').unwrap_or((slug, "default"));
+    let theme = read_theme(name.to_owned())
+        .map_err(|error| format!("Could not load theme {name:?}: {error}"))?;
+    if variant != "default" && !theme.variants.iter().any(|option| option.id == variant) {
+        return Err(format!("Unknown variant {variant:?} for theme {name:?}"));
+    }
+    Ok((format!("custom:{name}"), variant.to_owned()))
+}
+
 fn resolve_theme_info(slug: &str, theme: ThemeToml) -> Result<ThemeInfo, String> {
     let mut ids = std::collections::HashSet::new();
     let mut variants = Vec::with_capacity(theme.variants.len());

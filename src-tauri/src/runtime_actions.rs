@@ -13,6 +13,7 @@ pub enum Action {
 pub struct Preference {
     path: &'static str,
     value: Value,
+    theme_variant: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -162,7 +163,18 @@ pub fn parse(input: &str) -> Result<Action, String> {
         .parse::<Value>()
         .map_err(|error| format!("Expected a TOML value: {}", error.message()))?;
     validate(path, &value)?;
-    Ok(Action::Set(Preference { path, value }))
+    let (value, theme_variant) = if path == "theme.active" {
+        let (active, variant) =
+            crate::theme::resolve_action_selection(value.as_str().expect("validated theme name"))?;
+        (Value::from(active), Some(variant))
+    } else {
+        (value, None)
+    };
+    Ok(Action::Set(Preference {
+        path,
+        value,
+        theme_variant,
+    }))
 }
 
 fn validate(path: &str, value: &Value) -> Result<(), String> {
@@ -226,6 +238,9 @@ pub struct Overrides(BTreeMap<&'static str, Value>);
 impl Overrides {
     pub fn set(&mut self, preference: Preference) {
         self.0.insert(preference.path, preference.value);
+        if let Some(variant) = preference.theme_variant {
+            self.0.insert("theme.variant", Value::from(variant));
+        }
     }
 
     pub fn apply(&self, config: ConfigToml) -> ConfigToml {

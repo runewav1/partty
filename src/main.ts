@@ -200,15 +200,18 @@ import {
 	buildXtermThemeFromDocument,
 	buildXtermThemeFromPrefs,
 	ensureCustomThemesLoaded,
+	getThemeOptions,
 	loadCustomThemesIntoCache,
 	normalizePaneThemePrefs,
 	type PaneThemePrefs,
 	parseProfileThemeRef,
 	pickUiPrefs,
 	prefsNeedCustomThemes,
+	resolveThemeOption,
 	terminalFindColors,
 	themeCssVarsForPrefs,
 	themeFamilyOptions,
+	themeSwatchColors,
 	type UiThemePrefs,
 	uiPrefsChanged,
 } from "./terminal/uiTheme";
@@ -5732,6 +5735,52 @@ async function boot(): Promise<void> {
 
 	type ActionCompletion = { name: string; path: string; values: string[] };
 	let actionCompletions: readonly ActionCompletion[] | undefined;
+	let browsingActionThemes = false;
+	let previewingActionTheme = false;
+
+	function restoreActionTheme(): void {
+		if (!previewingActionTheme) return;
+		previewingActionTheme = false;
+		previewAppTheme(pickUiPrefs(persisted.prefs));
+	}
+
+	function actionThemeCommands(
+		name: string,
+		argument: string,
+	): PaletteCommand[] {
+		const query = normalizeQuery(argument.replace(/^['"]|['"]$/g, ""));
+		const base = pickUiPrefs(persisted.prefs);
+		const active = resolveThemeOption(base);
+		const options = filterAndRankLexical(
+			getThemeOptions().map((option) => ({
+				...option,
+				keywords: `${option.themeId}/${option.variantId} ${option.family}`,
+			})),
+			query,
+		);
+		if (!query.length) {
+			const isActive = (option: (typeof options)[number]) =>
+				option.themeId === active.themeId &&
+				option.variantId === active.variantId;
+			options.sort((a, b) => Number(isActive(b)) - Number(isActive(a)));
+		}
+		return options.map(({ themeId, variantId, label }) => {
+			const selection =
+				variantId === "default" ? themeId : `${themeId}/${variantId}`;
+			const prefs = { ...base, ui_theme: themeId, ui_theme_variant: variantId };
+			const input = `${name} ${JSON.stringify(selection)}`;
+			return {
+				...actionCommand(input),
+				label,
+				tabCompletion: `:${input}`,
+				swatches: themeSwatchColors(prefs),
+				preview: () => {
+					previewingActionTheme = true;
+					if (uiPrefsChanged(currentUiPrefs, prefs)) previewAppTheme(prefs);
+				},
+			};
+		});
+	}
 	function actionCommand(input: string): PaletteCommand {
 		return {
 			id: `action-${encodeURIComponent(input)}`,
@@ -5740,7 +5789,10 @@ async function boot(): Promise<void> {
 		};
 	}
 
-	function matchingActionCommands(input: string): PaletteCommand[] {
+	function matchingActionCommands(
+		input: string,
+		refresh: () => void,
+	): PaletteCommand[] {
 		const split = input.search(/\s/);
 		const name = split === -1 ? input : input.slice(0, split);
 		const argument = split === -1 ? "" : input.slice(split).trim();
@@ -5748,6 +5800,12 @@ async function boot(): Promise<void> {
 		const action = completions.find(
 			(action) => action.name === name || action.path === name,
 		);
+		if (action?.path === "theme.active") {
+			if (!browsingActionThemes) void loadCustomThemesIntoCache().then(refresh);
+			browsingActionThemes = true;
+			return actionThemeCommands(name, argument);
+		}
+		browsingActionThemes = false;
 		if (action) {
 			return action.values
 				.filter((value) => {
@@ -5782,8 +5840,9 @@ async function boot(): Promise<void> {
 						const action = paletteActionInput(query);
 						if (action !== undefined) {
 							workspaceSearch.clear();
-							return matchingActionCommands(action);
+							return matchingActionCommands(action, refresh);
 						}
+						browsingActionThemes = false;
 						return workspaceSearch.filter(
 							query,
 							lp.scrollback_search_lines,
@@ -5795,15 +5854,25 @@ async function boot(): Promise<void> {
 						paletteActionInput(query) !== undefined
 							? ""
 							: workspaceSearch.emptyText,
-					getInputCommand: (query) => {
+					getInputCommand: (query, selected) => {
 						const action = paletteActionInput(query)?.trimEnd();
+						if (selected?.preview && action && !/\s/.test(action))
+							return selected;
 						return action === undefined
 							? undefined
 							: action
 								? actionCommand(action)
 								: null;
 					},
-					onFilterClosed: workspaceSearch.clear,
+					onSelectionChanged: (selected) => {
+						if (selected?.preview) selected.preview();
+						else restoreActionTheme();
+					},
+					onFilterClosed: () => {
+						workspaceSearch.clear();
+						browsingActionThemes = false;
+						restoreActionTheme();
+					},
 					onBeforeOpen: async () => {
 						closeHelpPanel();
 						// Don't block open on profile re-detection (shell/WSL probes).
@@ -5824,7 +5893,12 @@ async function boot(): Promise<void> {
 					},
 					onTabComplete: (currentInput, selected) => {
 						if (paletteActionInput(currentInput) !== undefined)
-							return selected?.completion ?? selected?.label ?? null;
+							return (
+								selected?.completion ??
+								selected?.tabCompletion ??
+								selected?.label ??
+								null
+							);
 						if (profileBehaviorRef.v.palette_tab_profile_picker) {
 							const action = profileActionForPaletteCommandId(selected?.id);
 							if (action) {

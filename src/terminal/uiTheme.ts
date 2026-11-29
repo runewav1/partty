@@ -201,6 +201,17 @@ export function uiPrefsChanged(a: UiThemePrefs, b: UiThemePrefs): boolean {
 	);
 }
 
+export function themeSwatchColors(prefs: PaneThemePrefs): string[] {
+	const vars = themeCssVarsForPrefs(prefs);
+	return [
+		vars["--term-bg"],
+		vars["--term-fg"],
+		vars["--accent-primary"],
+		vars["--term-cursor"],
+		vars["--term-selection-bg"],
+	].filter(Boolean);
+}
+
 export function themeCssVarsForPrefs(prefs: PaneThemePrefs): ThemeCssVars {
 	return { ...resolveThemeOption(prefs).colors };
 }

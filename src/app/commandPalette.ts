@@ -13,6 +13,7 @@ import type { CommandIslandApi } from "./commandIsland";
 import { mouseCursorForceVisible } from "./mouseCursor.ts";
 import { type OverlayHandle, pushOverlay } from "./overlayStack.ts";
 import { createProgressRing, updateProgressRing } from "./progressRing.ts";
+import { createThemeSwatches } from "./themeSwatches";
 
 export type PaletteCommand = {
 	id: string;
@@ -33,6 +34,9 @@ export type PaletteCommand = {
 	onTab?: () => void;
 	/** Live trailing text (e.g. elapsed time); patched in place on refresh. */
 	status?: string;
+	swatches?: readonly string[];
+	preview?: () => void;
+	tabCompletion?: string;
 	remove?: () => void | Promise<void>;
 	removeLabel?: string;
 } & (
@@ -57,7 +61,11 @@ export type CommandPaletteMount = {
 	/** Called after close (success or cancel) so host can refocus terminal */
 	onClosed?: () => void;
 	/** Submit the input itself in a custom mode. Null consumes Enter without running. */
-	getInputCommand?: (query: string) => PaletteCommand | null | undefined;
+	getInputCommand?: (
+		query: string,
+		selected: PaletteCommand | undefined,
+	) => PaletteCommand | null | undefined;
+	onSelectionChanged?: (selected: PaletteCommand | undefined) => void;
 	/** If set, Tab can complete or change the current query.
 	 *  Receives the current input value and the currently selected command;
 	 *  returns the new input value or null to do nothing. */
@@ -114,6 +122,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 		onBeforeOpen,
 		onClosed,
 		getInputCommand,
+		onSelectionChanged,
 		onTabComplete,
 		onQuickSelectKey,
 		refreshMs,
@@ -146,6 +155,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 				cmd.hotkey ?? null,
 				cmd.remove ? 1 : 0,
 				cmd.removeLabel ?? null,
+				cmd.swatches ?? null,
 			]),
 		);
 	}
@@ -156,6 +166,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 		if (cur)
 			list.setAttribute("aria-activedescendant", `palette-opt-${cur.id}`);
 		else list.removeAttribute("aria-activedescendant");
+		onSelectionChanged?.(cur);
 	}
 
 	function applyFilter(skipUnchanged = false): void {
@@ -247,6 +258,14 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 				lab.textContent = cmd.label;
 			}
 			row.appendChild(lab);
+			if (cmd.swatches?.length)
+				row.appendChild(createThemeSwatches(cmd.swatches));
+			if (cmd.preview) {
+				li.addEventListener("mouseenter", () => {
+					selected = i;
+					updateSelectionClassesOnly();
+				});
+			}
 			if (cmd.status !== undefined) {
 				const status = document.createElement("span");
 				status.className = "command-palette-item-status";
@@ -447,7 +466,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 			e.preventDefault();
 			e.stopPropagation();
 			flushFilter();
-			const command = getInputCommand?.(input.value);
+			const command = getInputCommand?.(input.value, filtered[selected]);
 			if (command === undefined) runSelected();
 			else if (command) void runCommand(command);
 			return;
