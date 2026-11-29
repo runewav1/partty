@@ -1004,9 +1004,15 @@ fn list_profiles(state: State<'_, AppState>) -> Result<Vec<profiles::ProfileDto>
 
 #[tauri::command]
 fn set_app_theme(app: AppHandle, active: String, variant: String) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let session_prefs = state.config.lock().update_theme_override(&active, &variant);
+    if let Some(prefs) = session_prefs {
+        apply_prefs(&app, &state, prefs);
+        return Ok(());
+    }
+
     let path = prefs::config_toml_path().ok_or("could not resolve config.toml")?;
     let prefs = theme::save_selection(&path, &active, &variant)?;
-    let state = app.state::<AppState>();
     apply_file_prefs(&app, &state, prefs);
     Ok(())
 }

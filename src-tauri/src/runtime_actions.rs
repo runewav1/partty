@@ -16,6 +16,16 @@ pub struct Preference {
     theme_variant: Option<String>,
 }
 
+impl Preference {
+    pub fn theme(active: String, variant: String) -> Self {
+        Self {
+            path: "theme.active",
+            value: Value::from(active),
+            theme_variant: Some(variant),
+        }
+    }
+}
+
 #[derive(serde::Serialize)]
 pub struct ActionCompletion {
     name: String,
@@ -163,18 +173,18 @@ pub fn parse(input: &str) -> Result<Action, String> {
         .parse::<Value>()
         .map_err(|error| format!("Expected a TOML value: {}", error.message()))?;
     validate(path, &value)?;
-    let (value, theme_variant) = if path == "theme.active" {
+    let preference = if path == "theme.active" {
         let (active, variant) =
             crate::theme::resolve_action_selection(value.as_str().expect("validated theme name"))?;
-        (Value::from(active), Some(variant))
+        Preference::theme(active, variant)
     } else {
-        (value, None)
+        Preference {
+            path,
+            value,
+            theme_variant: None,
+        }
     };
-    Ok(Action::Set(Preference {
-        path,
-        value,
-        theme_variant,
-    }))
+    Ok(Action::Set(preference))
 }
 
 fn validate(path: &str, value: &Value) -> Result<(), String> {
@@ -236,6 +246,10 @@ fn insert(table: &mut Value, path: &str, value: Value) {
 pub struct Overrides(BTreeMap<&'static str, Value>);
 
 impl Overrides {
+    pub fn has_theme_selection(&self) -> bool {
+        self.0.contains_key("theme.active") || self.0.contains_key("theme.variant")
+    }
+
     pub fn set(&mut self, preference: Preference) {
         self.0.insert(preference.path, preference.value);
         if let Some(variant) = preference.theme_variant {

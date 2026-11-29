@@ -47,6 +47,16 @@ impl ConfigFile {
         self.effective_prefs()
     }
 
+    pub fn update_theme_override(&mut self, active: &str, variant: &str) -> Option<Prefs> {
+        if !self.overrides.has_theme_selection() {
+            return None;
+        }
+        Some(self.set_override(crate::runtime_actions::Preference::theme(
+            active.to_owned(),
+            variant.to_owned(),
+        )))
+    }
+
     /// Bypass the watcher cache and only replace the session state on a valid read.
     pub fn apply_from_disk(&mut self, path: &Path) -> Result<Prefs, ConfigDiagnostic> {
         let mut next = Self::default();
@@ -148,6 +158,14 @@ mod tests {
             panic!("expected an effect override");
         };
         config.set_override(effect);
+        assert!(config.update_theme_override("partty", "default").is_none());
+        let Action::Set(theme) = parse("theme.active 'partty'").unwrap() else {
+            panic!("expected a theme override");
+        };
+        config.set_override(theme);
+        let themed = config.update_theme_override("partty", "warm").unwrap();
+        assert_eq!(themed.ui_theme_variant, "warm");
+        assert_eq!(themed.window_effect_mode, "off");
         fs::write(
             &path,
             "[window]\neffect = \"acrylic\"\nalways_on_top = true\n",
@@ -171,6 +189,7 @@ mod tests {
             "acrylic"
         );
         assert!(!config.effective_prefs().always_on_top);
+        assert!(config.update_theme_override("partty", "warm").is_none());
         assert_eq!(fs::read_to_string(&path).unwrap(), source);
     }
 

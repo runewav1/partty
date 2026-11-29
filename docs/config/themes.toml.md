@@ -71,6 +71,8 @@ may use `theme = "catppuccin/latte"`; pane/profile themes never apply `[prefs]`.
 Choosing an app theme in the palette updates only `[theme].active` and
 `[theme].variant` in `config.toml`. Theme preferences are applied at runtime,
 so switching away restores the base preferences from `config.toml`.
+While a session theme override is active, the picker and family shortcut
+update that override instead. Use `:config apply` to return to the file's theme.
 
 A separate `favorite.toml` can join this family with `family = "catppuccin"`
 and its own `name` and `[colors]`, without nesting any variants. It is selected
