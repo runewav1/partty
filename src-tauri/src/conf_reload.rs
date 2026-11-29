@@ -6,6 +6,19 @@ use std::time::Duration;
 
 const SAVE_QUIET_PERIOD: Duration = Duration::from_millis(200);
 
+#[derive(Debug)]
+pub enum ConfigRead {
+    Unchanged,
+    Missing,
+    Loaded(Box<Prefs>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConfigDiagnostic {
+    pub path: PathBuf,
+    pub message: String,
+}
+
 #[derive(Default)]
 pub struct ConfigFile {
     last_source: Option<String>,
@@ -16,20 +29,33 @@ impl ConfigFile {
         self.last_source = Some(source);
     }
 
-    pub fn reload(&mut self, path: &Path) -> Result<Option<Prefs>, String> {
+    pub fn reload(&mut self, path: &Path) -> Result<ConfigRead, ConfigDiagnostic> {
+        let diagnostic = |message: String| {
+            eprintln!("{}", message.trim_end());
+            ConfigDiagnostic {
+                path: path.to_owned(),
+                message,
+            }
+        };
         let source = match std::fs::read_to_string(path) {
             Ok(source) => source,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.last_source = None;
+                return Ok(ConfigRead::Missing);
+            }
+            Err(error) => {
+                self.last_source = None;
+                return Err(diagnostic(error.to_string()));
+            }
         };
         if self.last_source.as_ref() == Some(&source) {
-            return Ok(None);
+            return Ok(ConfigRead::Unchanged);
         }
         // Remember rejected contents too, so repeated events don't reparse the
         // same invalid save or report its error more than once.
         let result = parse_prefs(&source)
-            .map(Some)
-            .map_err(|error| error.to_string());
+            .map(|prefs| ConfigRead::Loaded(Box::new(prefs)))
+            .map_err(|error| diagnostic(error.to_string()));
         self.last_source = Some(source);
         result
     }
@@ -98,7 +124,7 @@ mod tests {
         fs::create_dir(&dir).unwrap();
         let path = dir.join("config.toml");
         let mut config = ConfigFile::default();
-        assert!(config.reload(&path).unwrap().is_none());
+        assert!(matches!(config.reload(&path), Ok(ConfigRead::Missing)));
 
         let (tx, rx) = std::sync::mpsc::channel();
         let watcher = watch(path.clone(), move || {
@@ -108,22 +134,26 @@ mod tests {
         let saved = "[window]\nalways_on_top = true\n";
         fs::write(&path, saved).unwrap();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let active = config.reload(&path).unwrap().unwrap();
+        let ConfigRead::Loaded(active) = config.reload(&path).unwrap() else {
+            panic!("expected loaded config");
+        };
         assert!(active.always_on_top);
 
         let staged = dir.join("editor.tmp");
         fs::write(&staged, "[window]\nalways_on_top = \"false\"\n").unwrap();
         fs::rename(&staged, &path).unwrap();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let error = config.reload(&path).unwrap_err();
+        let error = config.reload(&path).unwrap_err().message;
         assert!(error.contains("boolean"), "{error}");
         assert!(error.contains("line 2"), "{error}");
-        assert!(config.reload(&path).unwrap().is_none());
+        assert!(matches!(config.reload(&path), Ok(ConfigRead::Unchanged)));
 
         fs::write(&path, "[window]\nalways_on_top = false\n").unwrap();
         rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(!config.reload(&path).unwrap().unwrap().always_on_top);
-        assert!(config.reload(&path).unwrap().is_none());
+        assert!(
+            matches!(config.reload(&path), Ok(ConfigRead::Loaded(prefs)) if !prefs.always_on_top)
+        );
+        assert!(matches!(config.reload(&path), Ok(ConfigRead::Unchanged)));
         drop(watcher);
         fs::remove_dir_all(dir).unwrap();
     }

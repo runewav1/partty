@@ -1018,6 +1018,7 @@ fn set_prefs(app: AppHandle, state: State<'_, AppState>, prefs: Prefs) -> Result
     let source = prefs::save_prefs(&prefs)?;
     state.config.lock().record_save(source);
     apply_prefs(&app, &state, prefs, false);
+    set_config_diagnostic(&app, &state, None);
     Ok(())
 }
 
@@ -1067,18 +1068,34 @@ fn apply_prefs(app: &AppHandle, state: &AppState, prefs: Prefs, from_file: bool)
 }
 
 fn reload_config(app: &AppHandle, path: &std::path::Path) {
+    use conf_reload::ConfigRead;
+
     let state = app.state::<AppState>();
-    let prefs = read_config(&mut state.config.lock(), path);
-    if let Some(prefs) = prefs {
-        apply_prefs(app, &state, prefs, true);
+    let read = state.config.lock().reload(path);
+    match read {
+        Ok(ConfigRead::Unchanged) => {}
+        Ok(ConfigRead::Missing) => set_config_diagnostic(app, &state, None),
+        Ok(ConfigRead::Loaded(prefs)) => {
+            set_config_diagnostic(app, &state, None);
+            apply_prefs(app, &state, *prefs, true);
+        }
+        Err(diagnostic) => set_config_diagnostic(app, &state, Some(diagnostic)),
     }
 }
 
-fn read_config(config: &mut conf_reload::ConfigFile, path: &std::path::Path) -> Option<Prefs> {
-    config.reload(path).unwrap_or_else(|error| {
-        eprintln!("ParTTY config ({}): {error}", path.display());
-        None
-    })
+fn set_config_diagnostic(
+    app: &AppHandle,
+    state: &AppState,
+    diagnostic: Option<conf_reload::ConfigDiagnostic>,
+) {
+    {
+        let mut active = state.persisted.lock();
+        if active.config_diagnostic == diagnostic {
+            return;
+        }
+        active.config_diagnostic = diagnostic;
+    }
+    let _ = app.emit("config-diagnostic-changed", ());
 }
 
 #[tauri::command]
@@ -1105,12 +1122,15 @@ pub fn run() {
     let mut config = conf_reload::ConfigFile::default();
     let mut loaded = PersistedState {
         window: prefs::load_window_state(),
-        prefs: config_path
-            .as_deref()
-            .and_then(|path| read_config(&mut config, path))
-            .unwrap_or_default(),
-        config_revision: 0,
+        ..Default::default()
     };
+    if let Some(path) = &config_path {
+        match config.reload(path) {
+            Ok(conf_reload::ConfigRead::Loaded(prefs)) => loaded.prefs = *prefs,
+            Ok(_) => {}
+            Err(diagnostic) => loaded.config_diagnostic = Some(diagnostic),
+        }
+    }
     window_state::sanitize_window_state(&mut loaded.window);
 
     let toggle_binding = keybinds::window_toggle_binding(&loaded.prefs);

@@ -268,9 +268,12 @@ const PTY_OUTPUT_FLUSH_MS = 4;
 const PTY_OUTPUT_BACKGROUND_FLUSH_MS = 33;
 const PTY_OUTPUT_MAX_BATCH_BYTES = 128 * 1024;
 
+type ConfigDiagnostic = { path: string; message: string };
+
 type PersistedPayload = {
 	prefs: Record<string, unknown>;
 	config_revision: number;
+	config_diagnostic: ConfigDiagnostic | null;
 };
 
 const PTY_FALLBACK_COLS = 80;
@@ -5242,6 +5245,30 @@ async function boot(): Promise<void> {
 		document.getElementById("notification-stack")!,
 	);
 
+	let activeConfigDiagnostic: ConfigDiagnostic | null = null;
+	let dismissConfigDiagnostic: (() => void) | undefined;
+	function showConfigDiagnostic(diagnostic: ConfigDiagnostic | null): void {
+		if (
+			diagnostic?.path === activeConfigDiagnostic?.path &&
+			diagnostic?.message === activeConfigDiagnostic?.message
+		) {
+			return;
+		}
+		dismissConfigDiagnostic?.();
+		activeConfigDiagnostic = diagnostic;
+		if (!diagnostic) {
+			dismissConfigDiagnostic = undefined;
+			return;
+		}
+		const message = escapeHtml(diagnostic.message.trimEnd()).replace(
+			/^( +\| +)(\^+)$/gm,
+			'$1<span class="config-diagnostic-caret">$2</span>',
+		);
+		dismissConfigDiagnostic = notifications.show({
+			bodyHtml: `<strong class="config-diagnostic-title">Parse error encountered @config</strong><pre class="config-diagnostic-details">${message}</pre>`,
+		});
+	}
+
 	function navigateToPane(paneId: string): void {
 		for (const [tabId, host] of tabPaneHosts) {
 			if (host.getPaneTerminal(paneId)) {
@@ -6110,9 +6137,15 @@ async function boot(): Promise<void> {
 		}
 	}
 
+	let configRequest = 0;
+	let appliedConfigRequest = 0;
 	async function refreshConfig(): Promise<void> {
+		const request = ++configRequest;
 		try {
 			const fresh = await invoke<PersistedPayload>("get_persisted_state");
+			if (request < appliedConfigRequest) return;
+			appliedConfigRequest = request;
+			showConfigDiagnostic(fresh.config_diagnostic);
 			if (fresh.config_revision <= persisted.config_revision) return;
 			persisted.config_revision = fresh.config_revision;
 			applyRuntimePrefs(
@@ -6126,6 +6159,7 @@ async function boot(): Promise<void> {
 
 	await Promise.all([
 		listen("config-reloaded", () => void refreshConfig()),
+		listen("config-diagnostic-changed", () => void refreshConfig()),
 		listen<{
 			sessionId: string;
 			cwd: string;

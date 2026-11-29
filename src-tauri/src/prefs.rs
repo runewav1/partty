@@ -1512,6 +1512,7 @@ pub struct PersistedState {
     pub window: WindowState,
     pub prefs: Prefs,
     pub config_revision: u64,
+    pub config_diagnostic: Option<crate::conf_reload::ConfigDiagnostic>,
 }
 
 // ===========================================================================

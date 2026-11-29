@@ -2721,6 +2721,9 @@ html.tabs-hidden #main-workspace {
 	color: var(--ui-chrome-fg);
 	overflow-wrap: anywhere;
 	pointer-events: auto;
+}
+
+.notification[title] {
 	cursor: pointer;
 }
 
@@ -2752,4 +2755,20 @@ html.tabs-hidden #main-workspace {
 
 .proc-toast-cwd {
 	color: var(--ui-chrome-muted);
+}
+
+.notification:has(.config-diagnostic-details) {
+	max-width: min(640px, 100%);
+}
+
+.config-diagnostic-title,
+.config-diagnostic-caret {
+	color: var(--color-error-light);
+}
+
+.config-diagnostic-details {
+	max-height: 40vh;
+	margin: 4px 0 0;
+	overflow: auto;
+	white-space: pre;
 }

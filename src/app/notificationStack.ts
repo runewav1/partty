@@ -2,25 +2,25 @@ import { animateClass } from "../util/motion";
 
 type NotificationOptions = {
 	bodyHtml: string;
-	durationMs: number;
-	transparent: boolean;
-	actionLabel: string;
-	onAcknowledge: () => void;
+	durationMs?: number;
+	transparent?: boolean;
+	actionLabel?: string;
+	onAcknowledge?: () => void;
 };
 
 export function createNotificationStack(container: HTMLElement) {
-	const pending: (() => void)[] = [];
+	const pending: { acknowledge?: () => void }[] = [];
 
 	return {
-		show(options: NotificationOptions): void {
+		show(options: NotificationOptions): () => void {
 			const toast = document.createElement("div");
 			toast.className = "notification";
-			toast.classList.toggle("notification--transparent", options.transparent);
-			toast.title = options.actionLabel;
+			if (options.transparent) toast.classList.add("notification--transparent");
+			if (options.actionLabel) toast.title = options.actionLabel;
 			toast.innerHTML = options.bodyHtml;
 
 			const dismiss = () => {
-				const index = pending.indexOf(acknowledge);
+				const index = pending.indexOf(entry);
 				if (index === -1) return false;
 				pending.splice(index, 1);
 				window.clearTimeout(timer);
@@ -28,18 +28,29 @@ export function createNotificationStack(container: HTMLElement) {
 				animateClass(toast, "notification--leaving", () => toast.remove());
 				return true;
 			};
-			const acknowledge = () => {
-				if (dismiss()) options.onAcknowledge();
+			const action = options.onAcknowledge;
+			const entry = {
+				acknowledge: action
+					? () => {
+							if (dismiss()) action();
+						}
+					: undefined,
 			};
-			const timer = window.setTimeout(dismiss, options.durationMs);
+			const timer =
+				options.durationMs === undefined
+					? undefined
+					: window.setTimeout(dismiss, options.durationMs);
 
-			toast.addEventListener("click", acknowledge);
-			pending.push(acknowledge);
+			if (entry.acknowledge) toast.addEventListener("click", entry.acknowledge);
+			pending.push(entry);
 			container.prepend(toast);
+			return dismiss;
 		},
 
 		acknowledgeLatest(repeat: boolean): boolean {
-			const acknowledge = pending.at(-1);
+			const acknowledge = pending.findLast(
+				(entry) => entry.acknowledge,
+			)?.acknowledge;
 			if (!acknowledge) return false;
 			if (!repeat) acknowledge();
 			return true;
