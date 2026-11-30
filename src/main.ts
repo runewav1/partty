@@ -22,6 +22,7 @@ import {
 import { showAlert } from "./app/dialog";
 import type { FindBarApi } from "./app/findBar";
 import { lazyWorkspaceSearch } from "./app/lazyWorkspaceSearch";
+import { installedFontStack, loadLocalFontFamilies } from "./app/localFonts";
 import { shortcutRuns } from "./app/modalShortcuts";
 import {
 	bindMouseCursorForceVisible,
@@ -5737,6 +5738,8 @@ async function boot(): Promise<void> {
 	let actionCompletions: readonly ActionCompletion[] | undefined;
 	let browsingActionThemes = false;
 	let previewingActionTheme = false;
+	let localFontFamilies: readonly string[] | undefined;
+	let loadingLocalFonts = false;
 
 	function restoreActionTheme(): void {
 		if (!previewingActionTheme) return;
@@ -5789,6 +5792,35 @@ async function boot(): Promise<void> {
 		};
 	}
 
+	function actionFontCommands(
+		name: string,
+		argument: string,
+		refresh: () => void,
+	): PaletteCommand[] {
+		if (!localFontFamilies && !loadingLocalFonts) {
+			loadingLocalFonts = true;
+			void loadLocalFontFamilies().then((families) => {
+				localFontFamilies = families;
+				refresh();
+			});
+		}
+		const query = normalizeQuery(argument.replace(/^['"]+|['"]+$/g, ""));
+		const options = [
+			{ label: "Default", family: "" },
+			...(localFontFamilies ?? []).map((family) => ({ label: family, family })),
+		];
+		return filterAndRankLexical(options, query).map(({ label, family }) => {
+			const font = family ? installedFontStack(family) : "";
+			const input = `${name} ${JSON.stringify(font)}`;
+			return {
+				...actionCommand(input),
+				label,
+				tabCompletion: `:${input}`,
+				fontSample: font || undefined,
+			};
+		});
+	}
+
 	function matchingActionCommands(
 		input: string,
 		refresh: () => void,
@@ -5806,6 +5838,11 @@ async function boot(): Promise<void> {
 			return actionThemeCommands(name, argument);
 		}
 		browsingActionThemes = false;
+		if (
+			action?.path === "font_terminal.family" ||
+			action?.path === "font_ui.family"
+		)
+			return actionFontCommands(name, argument, refresh);
 		if (action) {
 			return action.values
 				.filter((value) => {
@@ -5856,7 +5893,7 @@ async function boot(): Promise<void> {
 							: workspaceSearch.emptyText,
 					getInputCommand: (query, selected) => {
 						const action = paletteActionInput(query)?.trimEnd();
-						if (selected?.preview && action && !/\s/.test(action))
+						if (selected?.tabCompletion && action && !/\s/.test(action))
 							return selected;
 						return action === undefined
 							? undefined

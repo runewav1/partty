@@ -2319,6 +2319,10 @@ html.tabs-hidden #main-workspace {
 	pointer-events: none;
 }
 
+.command-palette-item--active .command-palette-font-sample {
+	font-family: var(--palette-font-sample);
+}
+
 .notification {
 	flex: none;
 	max-width: min(400px, 100%);

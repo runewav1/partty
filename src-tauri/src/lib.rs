@@ -565,12 +565,15 @@ fn register_main_window_events(handle: &AppHandle, win: &tauri::WebviewWindow) {
     });
 }
 
-/// Block WebView2 permission prompts.
+/// Allow installed font discovery without prompting; deny other requests.
 #[cfg(windows)]
 fn attach_permission_handler(win: &tauri::WebviewWindow) {
     let _ = win.with_webview(|webview| {
         use webview2_com::{
-            Microsoft::Web::WebView2::Win32::COREWEBVIEW2_PERMISSION_STATE_DENY,
+            Microsoft::Web::WebView2::Win32::{
+                COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                COREWEBVIEW2_PERMISSION_STATE_DENY,
+            },
             PermissionRequestedEventHandler,
         };
         let controller = webview.controller();
@@ -578,7 +581,14 @@ fn attach_permission_handler(win: &tauri::WebviewWindow) {
             let handler = unsafe {
                 PermissionRequestedEventHandler::create(Box::new(|_sender, args| {
                     if let Some(args) = args {
-                        args.SetState(COREWEBVIEW2_PERMISSION_STATE_DENY)?;
+                        let mut kind = Default::default();
+                        args.PermissionKind(&mut kind)?;
+                        let state = if kind == COREWEBVIEW2_PERMISSION_KIND_LOCAL_FONTS {
+                            COREWEBVIEW2_PERMISSION_STATE_ALLOW
+                        } else {
+                            COREWEBVIEW2_PERMISSION_STATE_DENY
+                        };
+                        args.SetState(state)?;
                     }
                     Ok(())
                 }))

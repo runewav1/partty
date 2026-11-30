@@ -27,6 +27,10 @@ color swatches. Highlight a theme to preview it; selecting it changes the
 session only. You can also enter a selection such as
 `:theme.active "custom:catppuccin/mocha"`.
 
+`:font_terminal.family` and `:font_ui.family` suggest installed font families.
+The highlighted name is rendered in that font. You can also type a custom
+font stack, or select **Default** to use ParTTY’s default stack.
+
 - `:effect "off"` changes the window effect to `"off"`, `"transparent"`, or
   `"acrylic"`.
 - `:blink false` turns cursor blinking off. Use `true` to turn it back on.

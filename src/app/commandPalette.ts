@@ -35,6 +35,7 @@ export type PaletteCommand = {
 	/** Live trailing text (e.g. elapsed time); patched in place on refresh. */
 	status?: string;
 	swatches?: readonly string[];
+	fontSample?: string;
 	preview?: () => void;
 	tabCompletion?: string;
 	remove?: () => void | Promise<void>;
@@ -156,6 +157,7 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 				cmd.remove ? 1 : 0,
 				cmd.removeLabel ?? null,
 				cmd.swatches ?? null,
+				cmd.fontSample ?? null,
 			]),
 		);
 	}
@@ -258,9 +260,13 @@ export function createCommandPalette(mount: CommandPaletteMount): {
 				lab.textContent = cmd.label;
 			}
 			row.appendChild(lab);
+			if (cmd.fontSample) {
+				lab.classList.add("command-palette-font-sample");
+				lab.style.setProperty("--palette-font-sample", cmd.fontSample);
+			}
 			if (cmd.swatches?.length)
 				row.appendChild(createThemeSwatches(cmd.swatches));
-			if (cmd.preview) {
+			if (cmd.preview || cmd.fontSample) {
 				li.addEventListener("mouseenter", () => {
 					selected = i;
 					updateSelectionClassesOnly();
