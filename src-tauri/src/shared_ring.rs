@@ -122,10 +122,10 @@ pub fn create(app: &AppHandle, session_id: &str) -> Result<Arc<SharedRing>, Stri
         let _ = tx.send(create_on_ui(&webview.controller(), id, &announcement));
     })
     .map_err(|e| e.to_string())?;
-    match rx.recv_timeout(Duration::from_secs(2)) {
-        Ok(ring) => ring.map(Arc::new).map_err(|e| e.to_string()),
-        Err(_) => Err("timed out creating the shared output ring".into()),
-    }
+    rx.recv_timeout(Duration::from_secs(2))
+        .map_err(|_| "timed out creating the shared output ring")?
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
 }
 
 fn create_on_ui(

@@ -155,7 +155,7 @@ impl PtyProgress {
         Some(Self { state, value })
     }
 
-    fn apply(&mut self, update: Self) {
+    const fn apply(&mut self, update: Self) {
         use ProgressState::*;
         self.value = match update.state {
             Clear => 0,
@@ -2141,15 +2141,13 @@ fn windows_host_shell(prefs: &Prefs) -> CommandBuilder {
 
 fn write_shell_integration_script(name: &str, contents: &str) -> Result<PathBuf, String> {
     use std::sync::Mutex;
-    static CACHE: Mutex<Option<std::collections::HashMap<String, PathBuf>>> = Mutex::new(None);
-    let mut cache = CACHE.lock().unwrap();
-    let map = cache.get_or_insert_with(std::collections::HashMap::new);
+    static SCRIPT_WRITE_LOCK: Mutex<()> = Mutex::new(());
+    let _write_guard = SCRIPT_WRITE_LOCK.lock().unwrap();
     let dir = std::env::temp_dir().join("shell_int.partty");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join(name);
-    // Always rewrite so rebuilt binaries refresh script contents in-process caches.
+    // Always rewrite so an existing script reflects this build's bundled contents.
     std::fs::write(&path, contents).map_err(|e| e.to_string())?;
-    map.insert(name.to_string(), path.clone());
     Ok(path)
 }
 

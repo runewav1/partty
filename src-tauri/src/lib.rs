@@ -187,30 +187,26 @@ fn resolve_spawn(
     initial_cwd: Option<String>,
     startup_override: Option<&str>,
 ) -> (prefs::Prefs, Option<profiles::ConnectionProfile>, String) {
-    let assigned = match profile_id.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(id) => match profiles::get_profile(id) {
+    let assigned = profile_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .and_then(|id| match profiles::get_profile(id) {
             Ok(p) => Some(p),
             Err(e) => {
                 eprintln!("partty: profile `{id}`: {e}; falling back to local shell");
                 None
             }
-        },
-        None => None,
-    };
+        });
 
-    let spawn_profile = match assigned.as_ref() {
-        Some(p) => match profiles::resolve_effective_spawn_profile(&p.id) {
-            Ok(sp) => Some(sp),
-            Err(e) => {
-                eprintln!(
-                    "partty: profile `{}`: {e}; using assigned profile for spawn",
-                    p.id
-                );
-                assigned.clone()
-            }
-        },
-        None => None,
-    };
+    let spawn_profile = assigned.as_ref().map(|p| {
+        profiles::resolve_effective_spawn_profile(&p.id).unwrap_or_else(|e| {
+            eprintln!(
+                "partty: profile `{}`: {e}; using assigned profile for spawn",
+                p.id
+            );
+            p.clone()
+        })
+    });
 
     let mut spawn_for_pty = spawn_profile.clone();
     if let Some(ref assigned_p) = assigned
@@ -310,7 +306,8 @@ fn parse_hex_tint(s: &str) -> (u8, u8, u8) {
     if hex.len() == 6
         && let Ok(v) = u32::from_str_radix(hex, 16)
     {
-        return ((v >> 16) as u8, (v >> 8) as u8, v as u8);
+        let [_, r, g, b] = v.to_be_bytes();
+        return (r, g, b);
     }
     (0, 0, 0)
 }
