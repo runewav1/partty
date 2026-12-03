@@ -169,9 +169,9 @@ Static checks:
 
 ## Roadmap
 
-Recently, a lot of the features that I *thought* were unique and differentiated this implementation from others
-were readily apparent in terminals like Rex (great work by Superlogical and Mitchell by the way, 
-and other (though questionably maintained) open source terminals. Clearly, in the age of AI, it's increasingly 
+Recently, a lot of the features that I _thought_ were unique and differentiated this implementation from others
+were readily apparent in terminals like Rex (great work by Superlogical and Mitchell by the way,
+and other (though questionably maintained) open source terminals. Clearly, in the age of AI, it's increasingly
 easy to face competition (for which I can't blame anyone; plus, I definitely use it).
 
 So the goal is to level the playing field; the project might move away from Tauri, try becoming class-platform,
@@ -195,8 +195,8 @@ expansion of the naive interpreter to consume this and notify directly on the de
 
 With this being said, six or seven months of work have gone into almost pure performance and friction work; day to day,
 this terminal is more than performant enough (dare I say competitive with the others for actual use) and splits, switches, tabs,
-floating panes, and the rest are very easy to get a hang of and use, as are profiles. But there's a lot to do, and before that, 
-a lot to *think* about, so the roadmap is essentially a work in progress as much as the terminal is. You may see some features or
+floating panes, and the rest are very easy to get a hang of and use, as are profiles. But there's a lot to do, and before that,
+a lot to _think_ about, so the roadmap is essentially a work in progress as much as the terminal is. You may see some features or
 experience improvements come up, but they won't be major (they might).
 
 ## Note on Image Rendering
@@ -207,5 +207,5 @@ but rather that the OS PTY provider will actually remove unrecognized sequences 
 The solution is the same as Windows Terminal; load `OpenConsole.exe` and `conpty.dll` alongside the terminal,
 and use them instead of conPTY. This enables Sixel rendering.
 
-I may look into making OpenConsole and conpty.dll embedded within the binary, but this offers a scoped feature for 
+I may look into making OpenConsole and conpty.dll embedded within the binary, but this offers a scoped feature for
 non-negotiable size increase.
