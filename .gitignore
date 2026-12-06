@@ -35,3 +35,4 @@ src-tauri/patches/filedescriptor/target
 src-tauri/patches/filedescriptor/Cargo.lock
 
 results/
+clist
